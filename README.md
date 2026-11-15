@@ -1,6 +1,19 @@
 # feedsystem
 
+**简体中文** · [English](README.en.md)
+
 基于 Go + Gin + Redis + MySQL 的短视频 Feed 流系统。参考 [LeoninCS/feedsystem_video_go](https://github.com/LeoninCS/feedsystem_video_go) 实现核心闭环：用户注册登录、视频发布、Feed 流浏览、点赞、评论、关注、热榜。
+
+## 目录
+
+- [功能](#功能)
+- [技术栈](#技术栈)
+- [Docker Compose 一键启动](#docker-compose-一键启动)
+- [本地开发](#本地开发)
+- [接口清单](#接口清单)
+- [性能压测](#性能压测)
+- [目录结构](#目录结构)
+- [待办](#待办)
 
 ## 功能
 
@@ -8,6 +21,7 @@
 |------|------|
 | 用户 | 注册、登录、JWT 签发与鉴权、按 ID 查用户 |
 | 视频 | 发布视频（需登录）、Feed 流列表（游标分页 + 热点窗口缓存）、视频详情 |
+| 上传 | 单文件直传；分片上传支持断点续传与幂等合并；存储可在本地磁盘与 S3 兼容对象存储之间切换 |
 | 点赞 | 点赞与取消点赞（复合唯一索引防重复）、写记录与计数同事务、是否已赞、我赞过的列表、热度累计 |
 | 评论 | 发表评论（计入热度）、评论列表 |
 | 关注 | 关注、取关、判断是否已关注、关注流（推拉结合：小号写粉丝时间线，大 V 读时聚合） |
@@ -25,6 +39,7 @@
 | 缓存 | Redis（go-redis） |
 | 消息队列 | RabbitMQ（amqp091-go），用于写扩散异步化 |
 | 认证 | JWT（golang-jwt）+ bcrypt |
+| 对象存储 | minio-go（可选，S3 兼容） |
 | 部署 | Docker Compose（MySQL / Redis / RabbitMQ / API / Worker） |
 
 ## Docker Compose 一键启动
