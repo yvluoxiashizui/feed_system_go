@@ -29,12 +29,13 @@ A short-video feed system built with Go, Gin, Redis, and MySQL. The core loop fo
 | Hot ranking | Likes and comments aggregated into minute buckets over the last hour, snapshot cached for 30 seconds, offset/limit pagination |
 | Likes ranking | Ordered by like count with a composite cursor, backed by a `(likes_count, id)` index |
 | Middleware | Request logging, JWT auth, token-bucket rate limiting (Redis + Lua, applied to register, login, and publish) |
+| Reliability | Retry queue and dead-letter queue for failed fan-out, background sweep for pending fan-out records, graceful shutdown for both processes |
 
 ## Tech Stack
 
 | Layer | Technology |
 |-------|------------|
-| Language | Go |
+| Language | Go 1.26 |
 | Web framework | Gin |
 | Database | MySQL with GORM |
 | Cache | Redis (go-redis) |
@@ -50,6 +51,13 @@ docker compose up -d --build
 ```
 
 This starts five containers: MySQL, Redis, RabbitMQ, API, and Worker. The API listens on `http://localhost:8080`, and the RabbitMQ management console is at `http://localhost:15672` (`feed` / `feed123`).
+
+A sixth service (MinIO) sits behind an optional profile. Start it together with the stack and point the API at it to store uploads in object storage instead of local disk:
+
+```bash
+docker compose --profile minio up -d --build
+# then set FEED_S3_ENDPOINT=http://127.0.0.1:9000 and the related FEED_S3_* variables
+```
 
 ## Local Development
 
@@ -77,6 +85,7 @@ go run ./cmd/worker
 | `FEED_HTTP_ADDR` | `:8080` | Listen address |
 | `FEED_DB_USER` / `FEED_DB_PASSWORD` / `FEED_DB_ADDR` / `FEED_DB_NAME` | local defaults | MySQL connection |
 | `FEED_REDIS_ADDR` | `localhost:6379` | Redis address |
+| `FEED_JWT_SECRET` | dev-only built-in key | JWT signing secret; must be injected in production |
 | `FEED_MQ_ADDR` | `amqp://guest:guest@127.0.0.1:5672/` | RabbitMQ address |
 | `FEED_MQ_DISABLED` | unset | Set to `1` to fall back to synchronous fan-out |
 | `FEED_FANOUT_THRESHOLD` | `1000` | Authors above this follower count are aggregated at read time |
@@ -187,8 +196,12 @@ feed/
 │   ├── ratelimit.go     # Token-bucket rate limiting with an atomic Lua script
 │   ├── hot_rank.go      # Sliding-window hot ranking: minute buckets, snapshot, pagination
 │   ├── timeline.go      # Follow timelines: write fan-out, backfill, unfollow cleanup
-│   ├── upload.go        # Chunked upload: resume, merge, storage abstraction
-│   └── mq.go            # Fan-out publishing and consumption
+│   ├── upload.go        # Chunked upload: resume and idempotent merge
+│   ├── storage.go       # Storage abstraction: local disk or S3-compatible object storage
+│   ├── lock.go          # Distributed lock for cache rebuild (SET NX PX plus Lua release)
+│   ├── jwt.go           # JWT secret loading
+│   ├── rank_service.go  # Likes ranking with composite cursor
+│   └── mq.go            # Fan-out publishing, consumption, retry and dead-letter
 ├── handlers/            # HTTP layer: parse, call services, return JSON, middleware
 │   ├── user.go / video.go / follow.go / comment.go
 │   ├── auth.go          # JWT middleware
@@ -203,4 +216,6 @@ feed/
 
 - [x] Cache penetration, breakdown, and avalanche protection
 - [x] Asynchronous fan-out over RabbitMQ
-- [ ] Monitoring and replay for failed message consumption
+- [x] Retry queue, dead-letter queue, and sweep for pending fan-out
+- [x] Graceful shutdown for the API and worker processes
+- [ ] Monitoring dashboards and a replay tool for dead-letter messages

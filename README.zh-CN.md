@@ -28,12 +28,13 @@
 | 热榜 | 点赞与评论按分钟分桶聚合最近一小时热度，快照缓存 30 秒，支持 offset/limit 分页 |
 | 点赞榜 | 按点赞数排序，复合游标分页，（点赞数, id）联合索引 |
 | 中间件 | 请求日志、Auth JWT 鉴权、令牌桶限流（Redis + Lua，注册/登录/发布） |
+| 可靠性 | 扇出失败进重试队列与死信队列、待扇出记录定时补扫、两个进程优雅停机 |
 
 ## 技术栈
 
 | 分类 | 技术 |
 |------|------|
-| 语言 | Go |
+| 语言 | Go 1.26 |
 | Web 框架 | Gin |
 | 数据库 | MySQL + GORM |
 | 缓存 | Redis（go-redis） |
@@ -49,6 +50,12 @@ docker compose up -d --build
 ```
 
 启动五个容器：MySQL、Redis、RabbitMQ、API、Worker。API 在 `http://localhost:8080`，RabbitMQ 管理台在 `http://localhost:15672`（`feed` / `feed123`）。
+
+第六个服务 MinIO 放在可选 profile 里。需要把上传落到对象存储时连同它一起启动，并配置对应的 `FEED_S3_*` 变量：
+
+```bash
+docker compose --profile minio up -d --build
+```
 
 ## 本地开发
 
@@ -76,6 +83,7 @@ go run ./cmd/worker
 | `FEED_HTTP_ADDR` | `:8080` | 监听地址 |
 | `FEED_DB_USER` / `FEED_DB_PASSWORD` / `FEED_DB_ADDR` / `FEED_DB_NAME` | 本地开发默认值 | MySQL 连接 |
 | `FEED_REDIS_ADDR` | `localhost:6379` | Redis 地址 |
+| `FEED_JWT_SECRET` | 内置开发密钥 | JWT 签名密钥，生产必须注入 |
 | `FEED_MQ_ADDR` | `amqp://guest:guest@127.0.0.1:5672/` | RabbitMQ 地址 |
 | `FEED_MQ_DISABLED` | 未设置 | 设为 `1` 时写扩散退回同步 |
 | `FEED_FANOUT_THRESHOLD` | `1000` | 粉丝数超过该值的作者走拉取 |
@@ -179,7 +187,12 @@ feed/
 │   ├── ratelimit.go     # 令牌桶限流（Lua 脚本保证取令牌与补令牌原子）
 │   ├── hot_rank.go      # 热榜滑动窗口：分钟分桶、聚合快照、分页
 │   ├── timeline.go      # 关注时间线：写扩散、回填、取关清理
-│   └── mq.go            # 写扩散的消息投递与消费
+│   ├── upload.go        # 分片上传：断点续传、合并
+│   ├── storage.go       # 存储抽象：本地磁盘或 S3 兼容对象存储
+│   ├── lock.go          # 缓存重建的分布式锁（SET NX PX 加 Lua 释放）
+│   ├── jwt.go           # JWT 密钥加载
+│   ├── rank_service.go  # 点赞榜复合游标
+│   └── mq.go            # 写扩散的投递、消费、重试与死信
 ├── handlers/            # 接口层（handler）：收请求、调 service、返回 JSON + 中间件
 │   ├── user.go / video.go / follow.go / comment.go
 │   ├── auth.go          # JWT 鉴权中间件
@@ -194,4 +207,6 @@ feed/
 
 - [x] 缓存穿透 / 击穿 / 雪崩防护
 - [x] RabbitMQ 异步（写扩散）
-- [ ] 消息消费失败监控与重放
+- [x] 扇出失败重试队列、死信队列与待扇出补扫
+- [x] API 与 Worker 两个进程的优雅停机
+- [ ] 监控看板与死信消息重放工具
