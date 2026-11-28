@@ -197,6 +197,11 @@ func UploadVideo(c *gin.Context) {
 		return
 	}
 
+	if err := services.CheckVideoHeader(file); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+
 	url, err := services.SaveVideo(file)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "保存失败"})
@@ -219,6 +224,13 @@ func UploadChunk(c *gin.Context) {
 	if file.Size > maxChunkBytes {
 		c.JSON(400, gin.H{"error": "分片超过 5MB"})
 		return
+	}
+	// 第一片带着文件头，校验它就能挡住只改扩展名的文件
+	if index == 0 {
+		if err := services.CheckVideoHeader(file); err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
 	}
 	if total*chunkSizeBytes > maxChunkedUploadBytes {
 		c.JSON(400, gin.H{"error": "文件超过 1GB"})

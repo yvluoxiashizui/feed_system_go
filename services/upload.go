@@ -58,6 +58,28 @@ func SaveVideo(file *multipart.FileHeader) (string, error) {
 	return Storage().Put(ctx, name, src, file.Size, file.Header.Get("Content-Type"))
 }
 
+// CheckVideoHeader 读文件开头判断真实格式，扩展名可以随便改，文件头改不了。
+// 支持 mp4/mov（ISO BMFF，第 4 到 8 字节是 ftyp）与 webm（EBML 魔数）。
+func CheckVideoHeader(file *multipart.FileHeader) error {
+	f, err := file.Open()
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	head := make([]byte, 12)
+	if _, err := io.ReadFull(f, head); err != nil {
+		return errors.New("文件内容为空或过短")
+	}
+
+	isMP4 := string(head[4:8]) == "ftyp"
+	isWebM := head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3
+	if isMP4 || isWebM {
+		return nil
+	}
+	return errors.New("文件内容不是 mp4 或 webm")
+}
+
 // randomFileName 生成随机文件名，保留扩展名，避免重名和路径注入
 func randomFileName(ext string) (string, error) {
 	buf := make([]byte, 16)
