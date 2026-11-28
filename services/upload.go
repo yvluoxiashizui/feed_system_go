@@ -61,6 +61,23 @@ func randomFileName(ext string) (string, error) {
 
 // ---------- 分片上传 ----------
 
+// validUploadID 上传标识只能是文件摘要的十六进制形式。
+// 它会被拼进本地路径与对象名，放开字符集就等于允许用 ../ 穿越目录。
+func validUploadID(id string) bool {
+	if len(id) < 8 || len(id) > 64 {
+		return false
+	}
+	for _, c := range id {
+		isDigit := c >= '0' && c <= '9'
+		isLower := c >= 'a' && c <= 'f'
+		isUpper := c >= 'A' && c <= 'F'
+		if !isDigit && !isLower && !isUpper {
+			return false
+		}
+	}
+	return true
+}
+
 // uploadChunkDir 某个上传任务的分片目录：uploads/chunks/<md5>/
 func uploadChunkDir(uploadID string) string {
 	return filepath.Join(UploadDir(), uploadChunkDirNm, uploadID)
@@ -78,6 +95,9 @@ func uploadLockKey(uploadID string) string {
 
 // UploadedChunks 返回已经传成功的分片序号（升序），用于断点续传
 func UploadedChunks(uploadID string) ([]int, error) {
+	if !validUploadID(uploadID) {
+		return nil, errors.New("上传标识不合法")
+	}
 	members, err := rdb.SMembers(ctx, uploadedChunksKey(uploadID)).Result()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		return nil, err
@@ -94,7 +114,7 @@ func UploadedChunks(uploadID string) ([]int, error) {
 
 // SaveChunk 保存一个分片并记账。重复上传同一片是幂等的：覆盖文件、集合里不重复。
 func SaveChunk(uploadID string, index, total int, file *multipart.FileHeader) error {
-	if uploadID == "" || len(uploadID) > 64 {
+	if !validUploadID(uploadID) {
 		return errors.New("上传标识不合法")
 	}
 	if index < 0 || total <= 0 || index >= total || total > maxUploadChunks {
@@ -135,6 +155,9 @@ func SaveChunk(uploadID string, index, total int, file *multipart.FileHeader) er
 // 并发控制交给一把 SETNX 锁：最后几片几乎同时到达时，只有一个请求真正合并，
 // 其余的进来发现文件已存在，直接返回同一个地址。
 func CompleteUpload(uploadID string, total int, ext string) (string, error) {
+	if !validUploadID(uploadID) {
+		return "", errors.New("上传标识不合法")
+	}
 	if total <= 0 || total > maxUploadChunks {
 		return "", errors.New("分片总数不合法")
 	}
