@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -111,6 +112,23 @@ func validUploadID(id string) bool {
 // ValidDigest 判断一个摘要是不是 64 位十六进制（SHA-256）
 func ValidDigest(d string) bool {
 	return validUploadID(d)
+}
+
+// objectKeySecret 把上传标识推导成对象名用。用密钥做一次 HMAC：
+// 同一个上传标识永远得到同一个对象名（合并仍然幂等），
+// 但没有密钥的人无法从标识反推出地址，避免未发布内容被猜链访问。
+func objectKeySecret() []byte {
+	if v := os.Getenv("FEED_OBJECT_KEY_SECRET"); v != "" {
+		return []byte(v)
+	}
+	return []byte("feed-dev-object-key-secret")
+}
+
+// objectKeyOf 由上传标识与扩展名推导对象名
+func objectKeyOf(uploadID, ext string) string {
+	mac := hmac.New(sha256.New, objectKeySecret())
+	mac.Write([]byte(uploadID))
+	return hex.EncodeToString(mac.Sum(nil))[:32] + ext
 }
 
 // uploadChunkDir 某个上传任务的分片目录：uploads/chunks/<md5>/
@@ -237,7 +255,7 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 
 	// 已经合并过：对象已经在存储里，直接返回同一个地址。
 	// 查对象本身而不是查 Redis 标记，标记会过期而对象不会。
-	objectKey := uploadID + ext
+	objectKey := objectKeyOf(uploadID, ext)
 	if exists, err := Storage().Exists(ctx, objectKey); err == nil && exists {
 		return Storage().URL(objectKey), nil
 	}
@@ -294,7 +312,7 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 		return "", err
 	}
 	defer merged.Close()
-	playURL, err := Storage().Put(ctx, uploadID+ext, merged, size, "video/"+ext[1:])
+	playURL, err := Storage().Put(ctx, objectKey, merged, size, "video/"+ext[1:])
 	if err != nil {
 		return "", err
 	}
