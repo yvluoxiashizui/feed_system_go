@@ -224,7 +224,12 @@ func UploadChunk(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "文件超过 1GB"})
 		return
 	}
-	if err := services.SaveChunk(uploadID, index, total, file); err != nil {
+	digest := c.PostForm("digest")
+	if digest != "" && !services.ValidDigest(digest) {
+		c.JSON(400, gin.H{"error": "分片摘要格式不合法"})
+		return
+	}
+	if err := services.SaveChunk(uploadID, index, total, digest, file); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}

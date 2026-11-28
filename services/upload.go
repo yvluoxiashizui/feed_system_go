@@ -2,6 +2,7 @@ package services
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -83,6 +84,11 @@ func validUploadID(id string) bool {
 	return true
 }
 
+// ValidDigest 判断一个摘要是不是 64 位十六进制（SHA-256）
+func ValidDigest(d string) bool {
+	return validUploadID(d)
+}
+
 // uploadChunkDir 某个上传任务的分片目录：uploads/chunks/<md5>/
 func uploadChunkDir(uploadID string) string {
 	return filepath.Join(UploadDir(), uploadChunkDirNm, uploadID)
@@ -118,7 +124,9 @@ func UploadedChunks(uploadID string) ([]int, error) {
 }
 
 // SaveChunk 保存一个分片并记账。重复上传同一片是幂等的：覆盖文件、集合里不重复。
-func SaveChunk(uploadID string, index, total int, file *multipart.FileHeader) error {
+// SaveChunk 保存一个分片。expectDigest 非空时，落盘过程中顺带算一遍分片摘要，
+// 不一致就删除该片并报错，避免把传坏的数据合进最终文件。
+func SaveChunk(uploadID string, index, total int, expectDigest string, file *multipart.FileHeader) error {
 	if !validUploadID(uploadID) {
 		return errors.New("上传标识不合法")
 	}
@@ -137,16 +145,36 @@ func SaveChunk(uploadID string, index, total int, file *multipart.FileHeader) er
 	}
 	defer src.Close()
 
-	dst, err := os.Create(filepath.Join(dir, strconv.Itoa(index)))
+	// 先写临时文件，摘要核对通过后再改名覆盖正式分片。
+	// 直接写正式文件的话，一次损坏的重传会把已经传好的那一片也冲掉。
+	finalPath := filepath.Join(dir, strconv.Itoa(index))
+	tmpPath := filepath.Join(dir, "."+strconv.Itoa(index)+".part")
+
+	dst, err := os.Create(tmpPath)
 	if err != nil {
 		return err
 	}
-	if _, err := dst.ReadFrom(src); err != nil {
+	hasher := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(dst, hasher), src); err != nil {
 		dst.Close()
-		os.Remove(filepath.Join(dir, strconv.Itoa(index)))
+		os.Remove(tmpPath)
 		return err
 	}
-	dst.Close()
+	if err := dst.Close(); err != nil {
+		os.Remove(tmpPath)
+		return err
+	}
+
+	if expectDigest != "" {
+		if got := hex.EncodeToString(hasher.Sum(nil)); got != expectDigest {
+			os.Remove(tmpPath)
+			return errors.New("分片摘要不一致，请重传")
+		}
+	}
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		os.Remove(tmpPath)
+		return err
+	}
 
 	// 先落盘再记账：记账成功但落盘失败会导致合并时缺片
 	pipe := rdb.Pipeline()

@@ -395,9 +395,16 @@ async function uploadChunked(file, stateEl) {
     var start = i * CHUNK_SIZE;
     var blob = file.slice(start, Math.min(start + CHUNK_SIZE, file.size));
     var form = new FormData();
+    // 每片带自己的摘要，服务端落盘时比对，传坏了会拒收而不是合进最终文件
+    var chunkHash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+    var chunkDigest = Array.from(new Uint8Array(chunkHash)).map(function (b) {
+      return b.toString(16).padStart(2, '0');
+    }).join('');
+
     form.append('upload_id', digest);
     form.append('index', String(i));
     form.append('total', String(total));
+    form.append('digest', chunkDigest);
     form.append('file', blob, 'chunk');
     var res = await fetch('/video/upload/chunk', {
       method: 'POST',
