@@ -182,6 +182,8 @@ var allowedVideoExt = map[string]bool{".mp4": true, ".webm": true, ".mov": true}
 // UploadVideo 接收单个视频文件并落盘，返回可直接放进 play_url 的地址。
 // 只做单文件直传，分片与断点续传属于另一条链路，这里不掺进来。
 func UploadVideo(c *gin.Context) {
+	uid := currentUID(c)
+
 	file, err := c.FormFile("file")
 	if err != nil {
 		c.JSON(400, gin.H{"error": "缺少文件"})
@@ -201,9 +203,14 @@ func UploadVideo(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	if err := services.ReserveUploadQuota(uint(uid), file.Size); err != nil {
+		c.JSON(403, gin.H{"error": err.Error()})
+		return
+	}
 
 	url, err := services.SaveVideo(file)
 	if err != nil {
+		services.ReleaseUploadQuota(uint(uid), file.Size)
 		c.JSON(500, gin.H{"error": "保存失败"})
 		return
 	}
@@ -266,6 +273,8 @@ func UploadStatus(c *gin.Context) {
 
 // CompleteUpload 合并分片，重复调用返回同一个地址
 func CompleteUpload(c *gin.Context) {
+	uid := currentUID(c)
+
 	var input struct {
 		UploadID string `json:"upload_id"`
 		Total    int    `json:"total"`
@@ -278,8 +287,15 @@ func CompleteUpload(c *gin.Context) {
 	if !allowedVideoExt[strings.ToLower(input.Ext)] {
 		input.Ext = ".mp4"
 	}
+	estimate := int64(input.Total) * chunkSizeBytes
+	if err := services.ReserveUploadQuota(uint(uid), estimate); err != nil {
+		c.JSON(403, gin.H{"error": err.Error()})
+		return
+	}
+
 	url, err := services.CompleteUpload(input.UploadID, input.Total, strings.ToLower(input.Ext))
 	if err != nil {
+		services.ReleaseUploadQuota(uint(uid), estimate)
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
