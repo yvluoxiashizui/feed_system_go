@@ -188,12 +188,11 @@ func SaveChunk(uploadID string, index, total int, expectDigest string, file *mul
 
 // waitMerged 轮询完成标记，最多等 total 这么久。合并通常几百毫秒内结束，
 // 等不到就说明对方失败或卡住，让调用方稍后重试。
-func waitMerged(uploadID string, total time.Duration) (string, bool) {
-	doneKey := "upload:" + uploadID + ":done"
+func waitMerged(objectKey string, total time.Duration) (string, bool) {
 	deadline := time.Now().Add(total)
 	for time.Now().Before(deadline) {
-		if url, err := rdb.Get(ctx, doneKey).Result(); err == nil && url != "" {
-			return url, true
+		if exists, err := Storage().Exists(ctx, objectKey); err == nil && exists {
+			return Storage().URL(objectKey), true
 		}
 		time.Sleep(mergePollInterval)
 	}
@@ -214,18 +213,18 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 		ext = ".mp4"
 	}
 
-	// 已经合并过：直接返回同一个地址，天然幂等。
-	// 记在 Redis 里而不是查文件，这样换对象存储之后行为一致。
-	doneKey := "upload:" + uploadID + ":done"
-	if doneURL, err := rdb.Get(ctx, doneKey).Result(); err == nil && doneURL != "" {
-		return doneURL, nil
+	// 已经合并过：对象已经在存储里，直接返回同一个地址。
+	// 查对象本身而不是查 Redis 标记，标记会过期而对象不会。
+	objectKey := uploadID + ext
+	if exists, err := Storage().Exists(ctx, objectKey); err == nil && exists {
+		return Storage().URL(objectKey), nil
 	}
 
 	unlock, locked := tryLockTTL(uploadLockKey(uploadID), uploadLockTTL)
 	if !locked {
 		// 别的请求正在合并：等它把结果写进完成标记，直接返回同一个地址，
 		// 而不是把一个本来幂等的接口变成「稍后再试」。
-		if url, ok := waitMerged(uploadID, mergeWaitTotal); ok {
+		if url, ok := waitMerged(objectKey, mergeWaitTotal); ok {
 			return url, nil
 		}
 		return "", errors.New("这个文件正在合并，稍后再试")
@@ -281,6 +280,5 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 	// 合并成功后清掉分片和记账，失败也删：留着只会占空间
 	os.RemoveAll(uploadChunkDir(uploadID))
 	rdb.Del(ctx, uploadedChunksKey(uploadID))
-	rdb.Set(ctx, doneKey, playURL, uploadChunkTTL)
 	return playURL, nil
 }

@@ -17,6 +17,10 @@ import (
 type ObjectStore interface {
 	// Put 保存一个对象，返回可以直接放进 play_url 的地址
 	Put(ctx context.Context, key string, r io.Reader, size int64, contentType string) (string, error)
+	// Exists 判断对象是否已经存在，用于合并接口的幂等判断
+	Exists(ctx context.Context, key string) (bool, error)
+	// URL 返回对象的访问地址，不检查存在性
+	URL(key string) string
 }
 
 var store ObjectStore = diskStore{}
@@ -76,6 +80,20 @@ func InitStorage() error {
 // diskStore 落本地磁盘，由 /media 路径对外提供访问
 type diskStore struct{}
 
+func (diskStore) Exists(_ context.Context, key string) (bool, error) {
+	if _, err := os.Stat(filepath.Join(UploadDir(), key)); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (diskStore) URL(key string) string {
+	return "/media/" + key
+}
+
 func (diskStore) Put(_ context.Context, key string, r io.Reader, _ int64, _ string) (string, error) {
 	dir := UploadDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -98,6 +116,21 @@ type s3Store struct {
 	client     *minio.Client
 	bucket     string
 	publicBase string
+}
+
+func (s *s3Store) Exists(ctx context.Context, key string) (bool, error) {
+	if _, err := s.client.StatObject(ctx, s.bucket, key, minio.StatObjectOptions{}); err != nil {
+		resp := minio.ToErrorResponse(err)
+		if resp.Code == "NoSuchKey" || resp.StatusCode == 404 {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *s3Store) URL(key string) string {
+	return s.publicBase + "/" + s.bucket + "/" + key
 }
 
 func (s *s3Store) Put(ctx context.Context, key string, r io.Reader, size int64, contentType string) (string, error) {
