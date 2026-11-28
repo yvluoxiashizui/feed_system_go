@@ -21,6 +21,10 @@ type ObjectStore interface {
 	Exists(ctx context.Context, key string) (bool, error)
 	// URL 返回对象的访问地址，不检查存在性
 	URL(key string) string
+	// Get 读取对象内容，供分片合并时顺序读出
+	Get(ctx context.Context, key string) (io.ReadCloser, error)
+	// Delete 删除对象，用于清理分片与传坏的片
+	Delete(ctx context.Context, key string) error
 }
 
 var store ObjectStore = diskStore{}
@@ -94,18 +98,31 @@ func (diskStore) URL(key string) string {
 	return "/media/" + key
 }
 
+func (diskStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
+	return os.Open(filepath.Join(UploadDir(), key))
+}
+
+func (diskStore) Delete(_ context.Context, key string) error {
+	err := os.Remove(filepath.Join(UploadDir(), key))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
 func (diskStore) Put(_ context.Context, key string, r io.Reader, _ int64, _ string) (string, error) {
-	dir := UploadDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// 对象名里可能带 /（例如 chunks/<标识>/<序号>），父目录要一并建出来
+	full := filepath.Join(UploadDir(), key)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return "", err
 	}
-	dst, err := os.Create(filepath.Join(dir, key))
+	dst, err := os.Create(full)
 	if err != nil {
 		return "", err
 	}
 	defer dst.Close()
 	if _, err := io.Copy(dst, r); err != nil {
-		os.Remove(filepath.Join(dir, key))
+		os.Remove(full)
 		return "", err
 	}
 	return "/media/" + key, nil
@@ -131,6 +148,14 @@ func (s *s3Store) Exists(ctx context.Context, key string) (bool, error) {
 
 func (s *s3Store) URL(key string) string {
 	return s.publicBase + "/" + s.bucket + "/" + key
+}
+
+func (s *s3Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	return s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
+}
+
+func (s *s3Store) Delete(ctx context.Context, key string) error {
+	return s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
 }
 
 func (s *s3Store) Put(ctx context.Context, key string, r io.Reader, size int64, contentType string) (string, error) {

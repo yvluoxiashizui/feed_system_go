@@ -131,10 +131,14 @@ func objectKeyOf(uploadID, ext string) string {
 	return hex.EncodeToString(mac.Sum(nil))[:32] + ext
 }
 
-// uploadChunkDir 某个上传任务的分片目录：uploads/chunks/<md5>/
-func uploadChunkDir(uploadID string) string {
-	return filepath.Join(UploadDir(), uploadChunkDirNm, uploadID)
+// chunkObjectKey 分片在存储里的对象名。分片不落本机磁盘，
+// 这样多副本部署时任意实例都能接着传，断点续传不受调度影响。
+func chunkObjectKey(uploadID string, index int) string {
+	return "chunks/" + uploadID + "/" + strconv.Itoa(index)
 }
+
+// activeUploadsKey 记录还在进行中的上传，用于清理没有走完的分片对象
+const activeUploadsKey = "upload:active"
 
 // uploadedChunksKey 已传分片集合的 Redis key
 func uploadedChunksKey(uploadID string) string {
@@ -176,52 +180,31 @@ func SaveChunk(uploadID string, index, total int, expectDigest string, file *mul
 		return errors.New("分片参数不合法")
 	}
 
-	dir := uploadChunkDir(uploadID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-
 	src, err := file.Open()
 	if err != nil {
 		return err
 	}
 	defer src.Close()
 
-	// 先写临时文件，摘要核对通过后再改名覆盖正式分片。
-	// 直接写正式文件的话，一次损坏的重传会把已经传好的那一片也冲掉。
-	finalPath := filepath.Join(dir, strconv.Itoa(index))
-	tmpPath := filepath.Join(dir, "."+strconv.Itoa(index)+".part")
-
-	dst, err := os.Create(tmpPath)
-	if err != nil {
-		return err
-	}
+	// 边上传边算摘要：对象存储没有「先写临时文件再改名」这一步，
+	// 只能传完再比对，不一致就把刚传的对象删掉。
 	hasher := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(dst, hasher), src); err != nil {
-		dst.Close()
-		os.Remove(tmpPath)
+	key := chunkObjectKey(uploadID, index)
+	if _, err := Storage().Put(ctx, key, io.TeeReader(src, hasher), file.Size, "application/octet-stream"); err != nil {
 		return err
 	}
-	if err := dst.Close(); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
-
 	if expectDigest != "" {
 		if got := hex.EncodeToString(hasher.Sum(nil)); got != expectDigest {
-			os.Remove(tmpPath)
+			Storage().Delete(ctx, key)
 			return errors.New("分片摘要不一致，请重传")
 		}
 	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
 
-	// 先落盘再记账：记账成功但落盘失败会导致合并时缺片
+	// 分片到齐前先记账，并把这次上传记为进行中，供过期清理
 	pipe := rdb.Pipeline()
 	pipe.SAdd(ctx, uploadedChunksKey(uploadID), strconv.Itoa(index))
 	pipe.Expire(ctx, uploadedChunksKey(uploadID), uploadChunkTTL)
+	pipe.ZAdd(ctx, activeUploadsKey, redis.Z{Score: float64(time.Now().Unix()), Member: uploadID})
 	_, err = pipe.Exec(ctx)
 	return err
 }
@@ -279,46 +262,36 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 		return "", fmt.Errorf("分片不全：已传 %d，总共 %d", len(indexes), total)
 	}
 
-	// 先在本机拼一个临时文件，再整体交给存储层：
-	// 对象存储不支持「按顺序追加」，只能整份上传
-	tmp, err := os.CreateTemp("", "upload-*.mp4")
+	// 顺序读分片，通过管道直接拼给存储层：不落本机临时文件，
+	// 因此合并也能在任意副本上完成。
+	pr, pw := io.Pipe()
+	go func() {
+		for i := 0; i < total; i++ {
+			rc, err := Storage().Get(ctx, chunkObjectKey(uploadID, i))
+			if err != nil {
+				pw.CloseWithError(fmt.Errorf("读取第 %d 片失败: %w", i, err))
+				return
+			}
+			_, copyErr := io.Copy(pw, rc)
+			rc.Close()
+			if copyErr != nil {
+				pw.CloseWithError(copyErr)
+				return
+			}
+		}
+		pw.Close()
+	}()
+
+	playURL, err := Storage().Put(ctx, objectKey, pr, -1, "video/"+ext[1:])
 	if err != nil {
 		return "", err
 	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
 
-	var size int64
+	// 合并成功后清掉分片对象与记账，失败时留给过期清理
 	for i := 0; i < total; i++ {
-		src, err := os.Open(filepath.Join(uploadChunkDir(uploadID), strconv.Itoa(i)))
-		if err != nil {
-			tmp.Close()
-			return "", fmt.Errorf("缺少第 %d 片", i)
-		}
-		n, copyErr := io.Copy(tmp, src)
-		src.Close()
-		if copyErr != nil {
-			tmp.Close()
-			return "", copyErr
-		}
-		size += n
+		Storage().Delete(ctx, chunkObjectKey(uploadID, i))
 	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-
-	merged, err := os.Open(tmpPath)
-	if err != nil {
-		return "", err
-	}
-	defer merged.Close()
-	playURL, err := Storage().Put(ctx, objectKey, merged, size, "video/"+ext[1:])
-	if err != nil {
-		return "", err
-	}
-
-	// 合并成功后清掉分片和记账，失败也删：留着只会占空间
-	os.RemoveAll(uploadChunkDir(uploadID))
 	rdb.Del(ctx, uploadedChunksKey(uploadID))
+	rdb.ZRem(ctx, activeUploadsKey, uploadID)
 	return playURL, nil
 }

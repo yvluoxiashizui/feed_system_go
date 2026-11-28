@@ -1,19 +1,21 @@
 package services
 
 import (
-	"os"
-	"path/filepath"
+	"context"
+	"strconv"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
-// 上传残留清理参数：分片目录超过一天没人动就删，孤儿对象超过一小时没人引用就删。
+// 分片清理参数：进行中的上传超过一天没有新分片，就把它的分片对象删掉。
 const (
 	chunkGCTTL      = 24 * time.Hour
 	chunkGCInterval = 10 * time.Minute
 )
 
-// StartChunkGC 清理过期的分片目录。
-// 上传中途放弃时，Redis 里的记账会过期，磁盘上的分片不会——不清理就会一直占空间。
+// StartChunkGC 清理没有走完的上传留下的分片对象。
+// 分片存在对象存储里，放弃的上传不会自己消失，要靠这里定期删。
 func StartChunkGC() {
 	go func() {
 		for {
@@ -23,29 +25,37 @@ func StartChunkGC() {
 	}()
 }
 
-// cleanExpiredChunks 扫一遍分片目录，删掉超过 chunkGCTTL 没有写入的。
+// cleanExpiredChunks 找出超时未更新的上传，逐个删掉它的分片对象与记账。
 func cleanExpiredChunks(now time.Time) {
-	root := filepath.Join(UploadDir(), uploadChunkDirNm)
-	entries, err := os.ReadDir(root)
+	if rdb == nil {
+		return
+	}
+	deadline := strconv.FormatInt(now.Add(-chunkGCTTL).Unix(), 10)
+	stale, err := rdb.ZRangeByScore(ctx, activeUploadsKey, &redis.ZRangeBy{Max: deadline}).Result()
 	if err != nil {
 		return
 	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		dir := filepath.Join(root, e.Name())
-		info, err := e.Info()
+	for _, uploadID := range stale {
+		members, err := rdb.SMembers(ctx, uploadedChunksKey(uploadID)).Result()
 		if err != nil {
 			continue
 		}
-		// 以目录的修改时间为准：每次写入分片都会刷新它
-		if now.Sub(info.ModTime()) < chunkGCTTL {
-			continue
+		indexes := make([]int, 0, len(members))
+		for _, m := range members {
+			if n, err := strconv.Atoi(m); err == nil {
+				indexes = append(indexes, n)
+			}
 		}
-		os.RemoveAll(dir)
-		if rdb != nil {
-			rdb.Del(ctx, uploadedChunksKey(e.Name()))
-		}
+		deleteChunkObjects(ctx, Storage(), uploadID, indexes)
+
+		rdb.Del(ctx, uploadedChunksKey(uploadID))
+		rdb.ZRem(ctx, activeUploadsKey, uploadID)
+	}
+}
+
+// deleteChunkObjects 删除一次上传的全部分片对象。抽出来是为了单测能传替身存储。
+func deleteChunkObjects(ctx context.Context, store ObjectStore, uploadID string, indexes []int) {
+	for _, i := range indexes {
+		store.Delete(ctx, chunkObjectKey(uploadID, i))
 	}
 }
