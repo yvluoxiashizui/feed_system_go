@@ -64,8 +64,9 @@ func main() {
 	r.POST("/comment/publish", handlers.Auth, handlers.PublishComment)
 	r.GET("/comment/list", handlers.ListComments)
 
-	// 上传残留清理：分片目录长时间没人动就删掉
+	// 上传残留清理：过期分片目录、没有引用的孤儿文件
 	services.StartChunkGC()
+	services.StartOrphanGC()
 
 	// 存储层：配了对象存储就走对象存储，否则落本地磁盘
 	if err := services.InitStorage(); err != nil {
