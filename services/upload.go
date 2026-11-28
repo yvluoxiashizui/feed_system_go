@@ -20,9 +20,11 @@ import (
 // 分片上传的约定：前端按 5MB 切片，用整个文件的 MD5 作为本次上传的标识。
 // 已传分片记在 Redis 的 Set 里，续传时前端先问一次；合并用 SETNX 加锁保证幂等。
 const (
-	uploadChunkTTL   = 24 * time.Hour
-	uploadLockTTL    = 2 * time.Minute
-	uploadChunkDirNm = "chunks"
+	uploadChunkTTL    = 24 * time.Hour
+	uploadLockTTL     = 2 * time.Minute
+	mergeWaitTotal    = 5 * time.Second
+	mergePollInterval = 50 * time.Millisecond
+	uploadChunkDirNm  = "chunks"
 
 	// 分片上传的总容量上限。片数从这里推导，避免只看单片刻数、
 	// 结果片数乘单片大小远超预期。
@@ -184,6 +186,20 @@ func SaveChunk(uploadID string, index, total int, expectDigest string, file *mul
 	return err
 }
 
+// waitMerged 轮询完成标记，最多等 total 这么久。合并通常几百毫秒内结束，
+// 等不到就说明对方失败或卡住，让调用方稍后重试。
+func waitMerged(uploadID string, total time.Duration) (string, bool) {
+	doneKey := "upload:" + uploadID + ":done"
+	deadline := time.Now().Add(total)
+	for time.Now().Before(deadline) {
+		if url, err := rdb.Get(ctx, doneKey).Result(); err == nil && url != "" {
+			return url, true
+		}
+		time.Sleep(mergePollInterval)
+	}
+	return "", false
+}
+
 // CompleteUpload 合并分片，返回可播放地址。
 // 并发控制交给一把 SETNX 锁：最后几片几乎同时到达时，只有一个请求真正合并，
 // 其余的进来发现文件已存在，直接返回同一个地址。
@@ -207,6 +223,11 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 
 	unlock, locked := tryLockTTL(uploadLockKey(uploadID), uploadLockTTL)
 	if !locked {
+		// 别的请求正在合并：等它把结果写进完成标记，直接返回同一个地址，
+		// 而不是把一个本来幂等的接口变成「稍后再试」。
+		if url, ok := waitMerged(uploadID, mergeWaitTotal); ok {
+			return url, nil
+		}
 		return "", errors.New("这个文件正在合并，稍后再试")
 	}
 	defer unlock()
