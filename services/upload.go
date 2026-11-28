@@ -21,8 +21,13 @@ import (
 const (
 	uploadChunkTTL   = 24 * time.Hour
 	uploadLockTTL    = 30 * time.Second
-	maxUploadChunks  = 10000
 	uploadChunkDirNm = "chunks"
+
+	// 分片上传的总容量上限。片数从这里推导，避免只看单片刻数、
+	// 结果片数乘单片大小远超预期。
+	maxChunkedUploadBytes = 1 << 30
+	chunkSize             = 5 << 20
+	maxUploadChunks       = maxChunkedUploadBytes / chunkSize
 )
 
 // UploadDir 视频文件的落盘目录，可用环境变量覆盖

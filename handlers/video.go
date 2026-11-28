@@ -171,6 +171,12 @@ const maxUploadBytes = 100 << 20
 // 单片上限，前端切成 5MB，留一点余量
 const maxChunkBytes = 6 << 20
 
+// 分片上传的总容量上限与单片大小，与 service 层保持一致
+const (
+	maxChunkedUploadBytes = 1 << 30
+	chunkSizeBytes        = 5 << 20
+)
+
 var allowedVideoExt = map[string]bool{".mp4": true, ".webm": true, ".mov": true}
 
 // UploadVideo 接收单个视频文件并落盘，返回可直接放进 play_url 的地址。
@@ -212,6 +218,10 @@ func UploadChunk(c *gin.Context) {
 	}
 	if file.Size > maxChunkBytes {
 		c.JSON(400, gin.H{"error": "分片超过 5MB"})
+		return
+	}
+	if total*chunkSizeBytes > maxChunkedUploadBytes {
+		c.JSON(400, gin.H{"error": "文件超过 1GB"})
 		return
 	}
 	if err := services.SaveChunk(uploadID, index, total, file); err != nil {
