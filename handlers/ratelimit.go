@@ -17,6 +17,10 @@ const (
 	LoginBurst    = 5
 	PublishRate   = 0.5 // 每 2 秒 1 次，突发 3 次
 	PublishBurst  = 3
+	// 上传按片计数：一个 1GB 的文件是 205 次请求，桶要比发布宽得多，
+	// 但仍要挡住「用分片接口无限上传」这一条
+	UploadRate  = 20 // 每秒 20 片，约等于 100MB/s 的上传速率
+	UploadBurst = 40
 )
 
 // RateLimit 令牌桶限流中间件。未登录时按 IP 限流，登录后按用户 id 限流——
