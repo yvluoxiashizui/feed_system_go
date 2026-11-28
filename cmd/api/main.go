@@ -64,6 +64,9 @@ func main() {
 	r.POST("/comment/publish", handlers.Auth, handlers.PublishComment)
 	r.GET("/comment/list", handlers.ListComments)
 
+	// 上传残留清理：分片目录长时间没人动就删掉
+	services.StartChunkGC()
+
 	// 存储层：配了对象存储就走对象存储，否则落本地磁盘
 	if err := services.InitStorage(); err != nil {
 		log.Println("对象存储初始化失败，退回本地磁盘:", err)
