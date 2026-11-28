@@ -170,7 +170,6 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 		ext = ".mp4"
 	}
 
-
 	// 已经合并过：直接返回同一个地址，天然幂等。
 	// 记在 Redis 里而不是查文件，这样换对象存储之后行为一致。
 	doneKey := "upload:" + uploadID + ":done"
