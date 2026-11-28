@@ -37,8 +37,15 @@ func randomLockToken() string {
 // tryLock 尝试获取锁，不等待。拿到返回释放函数，没拿到返回 false，
 // 由调用方决定是等缓存还是直接回源。
 func tryLock(key string) (func(), bool) {
+	return tryLockTTL(key, lockTTL)
+}
+
+// tryLockTTL 与 tryLock 相同，但可以指定过期时间。
+// 上传合并这类耗时不确定的场景要用更长的 TTL，同时仍然保证
+// 释放时比对 value，不会误删别人在这期间重新拿到的锁。
+func tryLockTTL(key string, ttl time.Duration) (func(), bool) {
 	token := randomLockToken()
-	ok, err := rdb.SetNX(ctx, key, token, lockTTL).Result()
+	ok, err := rdb.SetNX(ctx, key, token, ttl).Result()
 	if err != nil || !ok {
 		return nil, false
 	}

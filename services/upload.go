@@ -21,7 +21,7 @@ import (
 // 已传分片记在 Redis 的 Set 里，续传时前端先问一次；合并用 SETNX 加锁保证幂等。
 const (
 	uploadChunkTTL   = 24 * time.Hour
-	uploadLockTTL    = 30 * time.Second
+	uploadLockTTL    = 2 * time.Minute
 	uploadChunkDirNm = "chunks"
 
 	// 分片上传的总容量上限。片数从这里推导，避免只看单片刻数、
@@ -205,14 +205,11 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 		return doneURL, nil
 	}
 
-	locked, err := rdb.SetNX(ctx, uploadLockKey(uploadID), "1", uploadLockTTL).Result()
-	if err != nil {
-		return "", err
-	}
+	unlock, locked := tryLockTTL(uploadLockKey(uploadID), uploadLockTTL)
 	if !locked {
 		return "", errors.New("这个文件正在合并，稍后再试")
 	}
-	defer rdb.Del(ctx, uploadLockKey(uploadID))
+	defer unlock()
 
 	indexes, err := UploadedChunks(uploadID)
 	if err != nil {
