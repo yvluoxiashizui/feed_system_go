@@ -10,6 +10,8 @@ import (
 
 // Follow 关注：目标用户必须存在，且不能关注自己
 func Follow(followerID, vloggerID uint) error {
+	defer markRecentWrite(followerID)
+
 	if followerID == vloggerID {
 		return errors.New("不能关注自己")
 	}
@@ -29,6 +31,8 @@ func Follow(followerID, vloggerID uint) error {
 
 // Unfollow 取关：没关注过时返回错误，和取消点赞保持一致
 func Unfollow(followerID, vloggerID uint) error {
+	defer markRecentWrite(followerID)
+
 	removed, err := repos.DeleteFollow(followerID, vloggerID)
 	if err != nil {
 		return err

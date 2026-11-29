@@ -14,6 +14,8 @@ const maxCommentLength = 500
 
 // PublishComment 发表评论：内容不能为空或过长，目标视频必须存在
 func PublishComment(userID, videoID uint, content string) (*models.Comment, error) {
+	defer markRecentWrite(userID)
+
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return nil, errors.New("评论内容不能为空")

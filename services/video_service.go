@@ -44,6 +44,8 @@ const (
 
 // PublishVideo 发布视频：标题和播放地址不能为空，并按字符数限制长度
 func PublishVideo(userID uint, title, playURL, idemKey string) (*models.Video, error) {
+	defer markRecentWrite(userID)
+
 	title = strings.TrimSpace(title)
 	playURL = strings.TrimSpace(playURL)
 	idemKey = strings.TrimSpace(idemKey)
@@ -373,6 +375,16 @@ func loadVideosByIDs(ids []uint) ([]models.Video, error) {
 
 // GetVideoDetail 视频详情，走视频对象缓存
 func GetVideoDetail(userID, id uint) (*models.Video, error) {
+	// 刚写过的用户直接读主库并绕过对象缓存，避免看到旧数据
+	if recentWrite(userID) {
+		v, err := repos.FindVideoByIDPrimary(id)
+		if err != nil {
+			return nil, errors.New("视频不存在")
+		}
+		markLiked(userID, []models.Video{*v})
+		return v, nil
+	}
+
 	videos, err := loadVideosByIDs([]uint{id})
 	if err != nil {
 		return nil, err
@@ -386,6 +398,8 @@ func GetVideoDetail(userID, id uint) (*models.Video, error) {
 
 // LikeVideo 点赞：先确认视频存在，再在一个事务里插记录并累加计数，最后累加热度
 func LikeVideo(userID, videoID uint) error {
+	defer markRecentWrite(userID)
+
 	if _, err := repos.FindVideoByID(videoID); err != nil {
 		return errors.New("视频不存在")
 	}
@@ -406,6 +420,8 @@ func LikeVideo(userID, videoID uint) error {
 
 // UnlikeVideo 取消点赞：在一个事务里删记录并回退计数，再回退热度
 func UnlikeVideo(userID, videoID uint) error {
+	defer markRecentWrite(userID)
+
 	removed, err := repos.UnlikeAndDecrement(userID, videoID)
 	if err != nil {
 		return err
