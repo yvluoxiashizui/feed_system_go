@@ -82,6 +82,7 @@ go run ./cmd/worker
 |------|--------|------|
 | `FEED_HTTP_ADDR` | `:8080` | 监听地址 |
 | `FEED_DB_USER` / `FEED_DB_PASSWORD` / `FEED_DB_ADDR` / `FEED_DB_NAME` | 本地开发默认值 | MySQL 连接 |
+| `FEED_DB_READ_ADDR` | 空 | 从库地址；填写后只读查询走从库，留空则读写都走主库 |
 | `FEED_REDIS_ADDR` | `localhost:6379` | Redis 地址 |
 | `FEED_JWT_SECRET` | 内置开发密钥 | JWT 签名密钥，生产必须注入 |
 | `FEED_MQ_ADDR` | `amqp://guest:guest@127.0.0.1:5672/` | RabbitMQ 地址 |

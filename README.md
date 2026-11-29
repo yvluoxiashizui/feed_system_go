@@ -84,6 +84,7 @@ go run ./cmd/worker
 |----------|---------|-------------|
 | `FEED_HTTP_ADDR` | `:8080` | Listen address |
 | `FEED_DB_USER` / `FEED_DB_PASSWORD` / `FEED_DB_ADDR` / `FEED_DB_NAME` | local defaults | MySQL connection |
+| `FEED_DB_READ_ADDR` | empty | Replica address; when set, read queries go to the replica, otherwise everything stays on the primary |
 | `FEED_REDIS_ADDR` | `localhost:6379` | Redis address |
 | `FEED_JWT_SECRET` | dev-only built-in key | JWT signing secret; must be injected in production |
 | `FEED_MQ_ADDR` | `amqp://guest:guest@127.0.0.1:5672/` | RabbitMQ address |
