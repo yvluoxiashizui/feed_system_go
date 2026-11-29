@@ -32,7 +32,7 @@ func ListPendingFanout(delaySeconds int, limit int) ([]models.Video, error) {
 // ListVideosByCursor 游标分页查视频，最新在前
 func ListVideosByCursor(cursor uint, limit int) ([]models.Video, error) {
 	var videos []models.Video
-	query := db.Order("id DESC").Limit(limit)
+	query := readDB().Order("id DESC").Limit(limit)
 	if cursor > 0 {
 		query = query.Where("id < ?", cursor)
 	}
@@ -45,7 +45,7 @@ func ListVideosByCursor(cursor uint, limit int) ([]models.Video, error) {
 // ListRecentVideoIDs 取最近 N 条视频的 id，按 id 降序
 func ListRecentVideoIDs(limit int) ([]uint, error) {
 	ids := make([]uint, 0, limit)
-	if err := db.Model(&models.Video{}).
+	if err := readDB().Model(&models.Video{}).
 		Order("id DESC").
 		Limit(limit).
 		Pluck("id", &ids).Error; err != nil {
@@ -57,13 +57,22 @@ func ListRecentVideoIDs(limit int) ([]uint, error) {
 // FindVideoByID 按 ID 查视频
 func FindVideoByID(id uint) (*models.Video, error) {
 	var v models.Video
-	if err := db.Where("id = ?", id).First(&v).Error; err != nil {
+	if err := readDB().Where("id = ?", id).First(&v).Error; err != nil {
 		return nil, err
 	}
 	return &v, nil
 }
 
 // IncrementVideoLikes 视频点赞数 +1（原子自增）
+// FindVideoByIDPrimary 从主库读，用于「刚写完立刻读」的场景
+func FindVideoByIDPrimary(id uint) (*models.Video, error) {
+	var v models.Video
+	if err := db.Where("id = ?", id).First(&v).Error; err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
 func IncrementVideoLikes(videoID uint) error {
 	return db.Model(&models.Video{}).
 		Where("id = ?", videoID).
@@ -73,7 +82,7 @@ func IncrementVideoLikes(videoID uint) error {
 // FindVideosByIDs 按 id 列表查视频
 func FindVideosByIDs(ids []uint) ([]models.Video, error) {
 	var videos []models.Video
-	if err := db.Where("id IN ?", ids).Find(&videos).Error; err != nil {
+	if err := readDB().Where("id IN ?", ids).Find(&videos).Error; err != nil {
 		return nil, err
 	}
 	return videos, nil
@@ -83,7 +92,7 @@ func FindVideosByIDs(ids []uint) ([]models.Video, error) {
 // 排序字段不唯一，游标必须带上 id 才能保证不重不漏。
 func ListVideosByLikesCursor(cursorLikes int64, cursorID uint, limit int) ([]models.Video, error) {
 	var videos []models.Video
-	query := db.Order("likes_count DESC, id DESC").Limit(limit)
+	query := readDB().Order("likes_count DESC, id DESC").Limit(limit)
 	if cursorID > 0 {
 		query = query.Where("likes_count < ? OR (likes_count = ? AND id < ?)",
 			cursorLikes, cursorLikes, cursorID)
@@ -97,7 +106,7 @@ func ListVideosByLikesCursor(cursorLikes int64, cursorID uint, limit int) ([]mod
 // FindRecentVideoIDsByAuthor 某作者最近的 N 条视频 id，降序
 func FindRecentVideoIDsByAuthor(authorID uint, limit int) ([]uint, error) {
 	ids := make([]uint, 0, limit)
-	if err := db.Model(&models.Video{}).
+	if err := readDB().Model(&models.Video{}).
 		Where("author_id = ?", authorID).
 		Order("id DESC").
 		Limit(limit).
@@ -110,7 +119,7 @@ func FindRecentVideoIDsByAuthor(authorID uint, limit int) ([]uint, error) {
 // FindVideoIDsByAuthor 某作者的全部视频 id
 func FindVideoIDsByAuthor(authorID uint) ([]uint, error) {
 	ids := make([]uint, 0, 64)
-	if err := db.Model(&models.Video{}).
+	if err := readDB().Model(&models.Video{}).
 		Where("author_id = ?", authorID).
 		Pluck("id", &ids).Error; err != nil {
 		return nil, err
@@ -121,7 +130,7 @@ func FindVideoIDsByAuthor(authorID uint) ([]uint, error) {
 // FindVideosByAuthorIDs 按作者 id 列表查视频，最新在前，游标是视频 id
 func FindVideosByAuthorIDs(authorIDs []uint, cursor uint, limit int) ([]models.Video, error) {
 	var videos []models.Video
-	query := db.Where("author_id IN ?", authorIDs).Order("id DESC").Limit(limit)
+	query := readDB().Where("author_id IN ?", authorIDs).Order("id DESC").Limit(limit)
 	if cursor > 0 {
 		query = query.Where("id < ?", cursor)
 	}
@@ -134,7 +143,7 @@ func FindVideosByAuthorIDs(authorIDs []uint, cursor uint, limit int) ([]models.V
 // FindVideoByAuthorAndIdemKey 按幂等键找已经创建过的视频，重复提交时直接返回它
 func FindVideoByAuthorAndIdemKey(authorID uint, idemKey string) (*models.Video, error) {
 	var v models.Video
-	err := db.Where("author_id = ? AND idem_key = ?", authorID, idemKey).First(&v).Error
+	err := readDB().Where("author_id = ? AND idem_key = ?", authorID, idemKey).First(&v).Error
 	if err != nil {
 		return nil, err
 	}

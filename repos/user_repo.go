@@ -10,7 +10,7 @@ func CreateUser(u *models.User) error {
 // FindUserByName 按用户名查用户
 func FindUserByName(name string) (*models.User, error) {
 	var u models.User
-	if err := db.Where("username = ?", name).First(&u).Error; err != nil {
+	if err := readDB().Where("username = ?", name).First(&u).Error; err != nil {
 		return nil, err
 	}
 	return &u, nil
@@ -19,7 +19,7 @@ func FindUserByName(name string) (*models.User, error) {
 // FindUserByID 按 ID 查用户
 func FindUserByID(id uint) (*models.User, error) {
 	var u models.User
-	if err := db.Where("id = ?", id).First(&u).Error; err != nil {
+	if err := readDB().Where("id = ?", id).First(&u).Error; err != nil {
 		return nil, err
 	}
 	return &u, nil

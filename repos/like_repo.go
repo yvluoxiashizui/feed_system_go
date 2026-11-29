@@ -62,7 +62,7 @@ func UnlikeAndDecrement(userID, videoID uint) (bool, error) {
 // IsLiked 判断用户是否已点赞
 func IsLiked(userID, videoID uint) (bool, error) {
 	var count int64
-	if err := db.Model(&models.Like{}).
+	if err := readDB().Model(&models.Like{}).
 		Where("user_id = ? AND video_id = ?", userID, videoID).
 		Count(&count).Error; err != nil {
 		return false, err
@@ -73,7 +73,7 @@ func IsLiked(userID, videoID uint) (bool, error) {
 // ListLikedVideoIDs 按点赞记录 id 倒序取用户赞过的视频 id，并返回下一页游标
 func ListLikedVideoIDs(userID, cursor uint, limit int) ([]uint, int, error) {
 	var likes []models.Like
-	query := db.Where("user_id = ?", userID).Order("id DESC").Limit(limit)
+	query := readDB().Where("user_id = ?", userID).Order("id DESC").Limit(limit)
 	if cursor > 0 {
 		query = query.Where("id < ?", cursor)
 	}

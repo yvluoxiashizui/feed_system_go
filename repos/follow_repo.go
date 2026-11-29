@@ -20,7 +20,7 @@ func DeleteFollow(followerID, vloggerID uint) (bool, error) {
 // IsFollowing 判断是否已关注
 func IsFollowing(followerID, vloggerID uint) (bool, error) {
 	var count int64
-	if err := db.Model(&models.Follow{}).
+	if err := readDB().Model(&models.Follow{}).
 		Where("follower_id = ? AND vlogger_id = ?", followerID, vloggerID).
 		Count(&count).Error; err != nil {
 		return false, err
@@ -31,7 +31,7 @@ func IsFollowing(followerID, vloggerID uint) (bool, error) {
 // CountFollowers 某作者的粉丝数
 func CountFollowers(vloggerID uint) (int64, error) {
 	var count int64
-	err := db.Model(&models.Follow{}).Where("vlogger_id = ?", vloggerID).Count(&count).Error
+	err := readDB().Model(&models.Follow{}).Where("vlogger_id = ?", vloggerID).Count(&count).Error
 	return count, err
 }
 
@@ -42,7 +42,7 @@ func CountFollowersByIDs(vloggerIDs []uint) (map[uint]int64, error) {
 		Total     int64
 	}
 	var rows []row
-	err := db.Model(&models.Follow{}).
+	err := readDB().Model(&models.Follow{}).
 		Select("vlogger_id, count(*) as total").
 		Where("vlogger_id IN ?", vloggerIDs).
 		Group("vlogger_id").
@@ -60,7 +60,7 @@ func CountFollowersByIDs(vloggerIDs []uint) (map[uint]int64, error) {
 // FindFollowerIDs 某作者的所有粉丝 id
 func FindFollowerIDs(vloggerID uint) ([]uint, error) {
 	ids := make([]uint, 0, 64)
-	if err := db.Model(&models.Follow{}).
+	if err := readDB().Model(&models.Follow{}).
 		Where("vlogger_id = ?", vloggerID).
 		Pluck("follower_id", &ids).Error; err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func FindFollowerIDs(vloggerID uint) ([]uint, error) {
 // FindFollowingVloggerIDs 查出当前用户关注的所有博主 id
 func FindFollowingVloggerIDs(followerID uint) ([]uint, error) {
 	var follows []models.Follow
-	if err := db.Where("follower_id = ?", followerID).Find(&follows).Error; err != nil {
+	if err := readDB().Where("follower_id = ?", followerID).Find(&follows).Error; err != nil {
 		return nil, err
 	}
 	ids := make([]uint, 0, len(follows))
@@ -89,7 +89,7 @@ func FollowingWithFollowerCounts(followerID uint) ([]uint, map[uint]int64, error
 		Total     int64
 	}
 	var rows []row
-	err := db.Table("follows AS f").
+	err := readDB().Table("follows AS f").
 		Select("f.vlogger_id AS vlogger_id, (SELECT COUNT(*) FROM follows f2 WHERE f2.vlogger_id = f.vlogger_id) AS total").
 		Where("f.follower_id = ?", followerID).
 		Scan(&rows).Error
