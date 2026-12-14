@@ -10,8 +10,6 @@ import (
 
 // Follow 关注：目标用户必须存在，且不能关注自己
 func Follow(followerID, vloggerID uint) error {
-	defer markRecentWrite(followerID)
-
 	if followerID == vloggerID {
 		return errors.New("不能关注自己")
 	}
@@ -23,6 +21,7 @@ func Follow(followerID, vloggerID uint) error {
 	if err := repos.CreateFollow(f); err != nil {
 		return errors.New("不能重复关注")
 	}
+	markRecentWrite(followerID)
 
 	// 关注时回填对方最近的视频，否则只能看到关注之后发布的内容
 	backfillTimeline(followerID, vloggerID)
@@ -31,8 +30,6 @@ func Follow(followerID, vloggerID uint) error {
 
 // Unfollow 取关：没关注过时返回错误，和取消点赞保持一致
 func Unfollow(followerID, vloggerID uint) error {
-	defer markRecentWrite(followerID)
-
 	removed, err := repos.DeleteFollow(followerID, vloggerID)
 	if err != nil {
 		return err
@@ -40,6 +37,7 @@ func Unfollow(followerID, vloggerID uint) error {
 	if !removed {
 		return errors.New("还没有关注")
 	}
+	markRecentWrite(followerID)
 
 	// 取关时把对方的视频从时间线里摘掉，避免读到已取关的人
 	clearAuthorFromTimeline(followerID, vloggerID)

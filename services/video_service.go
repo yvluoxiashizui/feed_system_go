@@ -44,8 +44,6 @@ const (
 
 // PublishVideo 发布视频：标题和播放地址不能为空，并按字符数限制长度
 func PublishVideo(userID uint, title, playURL, idemKey string) (*models.Video, error) {
-	defer markRecentWrite(userID)
-
 	title = strings.TrimSpace(title)
 	playURL = strings.TrimSpace(playURL)
 	idemKey = strings.TrimSpace(idemKey)
@@ -88,6 +86,7 @@ func PublishVideo(userID uint, title, playURL, idemKey string) (*models.Video, e
 
 	// 窗口只缓存一页 id 列表，发布后直接删掉这个 key，新视频立即可见
 	rdb.Del(ctx, feedWindowKey)
+	markRecentWrite(userID)
 
 	// 写扩散移出主请求：投递给消费者异步执行；MQ 不可用时退回同步扇出，
 	// 保证发布接口在任何情况下都能完成，代价只是接口耗时变长
@@ -381,8 +380,9 @@ func GetVideoDetail(userID, id uint) (*models.Video, error) {
 		if err != nil {
 			return nil, errors.New("视频不存在")
 		}
-		markLiked(userID, []models.Video{*v})
-		return v, nil
+		videos := []models.Video{*v}
+		markLiked(userID, videos)
+		return &videos[0], nil
 	}
 
 	videos, err := loadVideosByIDs([]uint{id})
@@ -398,8 +398,6 @@ func GetVideoDetail(userID, id uint) (*models.Video, error) {
 
 // LikeVideo 点赞：先确认视频存在，再在一个事务里插记录并累加计数，最后累加热度
 func LikeVideo(userID, videoID uint) error {
-	defer markRecentWrite(userID)
-
 	if _, err := repos.FindVideoByID(videoID); err != nil {
 		return errors.New("视频不存在")
 	}
@@ -411,6 +409,7 @@ func LikeVideo(userID, videoID uint) error {
 	if duplicated {
 		return errors.New("不能重复点赞")
 	}
+	markRecentWrite(userID)
 	// 热度按分钟分桶，桶自带过期，滑出一小时窗口后自然消失
 	hotIncr(videoID, 1)
 	// 点赞数变了，让这个视频的对象缓存失效
@@ -420,8 +419,6 @@ func LikeVideo(userID, videoID uint) error {
 
 // UnlikeVideo 取消点赞：在一个事务里删记录并回退计数，再回退热度
 func UnlikeVideo(userID, videoID uint) error {
-	defer markRecentWrite(userID)
-
 	removed, err := repos.UnlikeAndDecrement(userID, videoID)
 	if err != nil {
 		return err
@@ -429,6 +426,7 @@ func UnlikeVideo(userID, videoID uint) error {
 	if !removed {
 		return errors.New("还没有点赞")
 	}
+	markRecentWrite(userID)
 
 	// 取消点赞在同一个分钟桶里减分，聚合时只取正分，所以不需要逐条清理成员
 	hotIncr(videoID, -1)

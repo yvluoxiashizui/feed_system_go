@@ -14,8 +14,6 @@ const maxCommentLength = 500
 
 // PublishComment 发表评论：内容不能为空或过长，目标视频必须存在
 func PublishComment(userID, videoID uint, content string) (*models.Comment, error) {
-	defer markRecentWrite(userID)
-
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return nil, errors.New("评论内容不能为空")
@@ -35,6 +33,7 @@ func PublishComment(userID, videoID uint, content string) (*models.Comment, erro
 	if err := repos.CreateComment(c); err != nil {
 		return nil, err
 	}
+	markRecentWrite(userID)
 
 	// 评论和点赞一样计入热度：有争议的视频往往评论多、点赞少，只看点赞会漏掉这类内容
 	hotIncr(videoID, 1)
