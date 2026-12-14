@@ -148,7 +148,7 @@ func StartFanoutSweeper() {
 	ticker := time.NewTicker(fanoutSweepInterval)
 	defer ticker.Stop()
 	for range ticker.C {
-		if !mqReady {
+		if _, ready := currentPublisher(); !ready {
 			continue
 		}
 		videos, err := repos.ListPendingFanout(int(fanoutPendingAfter.Seconds()), fanoutSweepBatch)
