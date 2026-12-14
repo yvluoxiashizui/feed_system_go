@@ -183,12 +183,18 @@ function renderAuth() {
   document.getElementById('whoami').textContent = logged ? ('已登录：' + state.username) : '';
 }
 
+function isPlayableURL(u) {
+  if (!u) return false;
+  if (u.indexOf('/media/') === 0) return true;
+  return /^https?:\/\/.+\.(mp4|webm|mov)(\?.*)?$/i.test(u);
+}
+
 function videoCard(v) {
   var liked = !!v.is_liked;
   return '<div class="card" data-id="' + esc(v.id) + '">' +
     '<div class="title">' + esc(v.title) + '</div>' +
     '<div class="meta">@' + esc(v.username) + ' · 视频 ' + esc(v.id) + '</div>' +
-    (v.play_url && v.play_url.indexOf('/media/') === 0
+    (isPlayableURL(v.play_url)
       ? '<video class="player" controls preload="none" src="' + esc(v.play_url) + '"></video>'
       : '<div class="url">' + esc(v.play_url) + '</div>') +
     '<div class="card-foot">' +
@@ -207,8 +213,7 @@ function render(withAppend) {
   } else {
     list.innerHTML = state.videos.map(videoCard).join('');
   }
-  document.getElementById('moreBtn').style.display =
-    (state.tab === 'latest' || state.tab === 'following') ? 'inline-block' : 'none';
+  document.getElementById('moreBtn').style.display = state.videos.length ? 'inline-block' : 'none';
   document.getElementById('moreBtn').disabled = false;
   if (withAppend) { list.scrollIntoView({ block: 'end', behavior: 'smooth' }); }
 }
