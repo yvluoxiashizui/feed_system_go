@@ -141,13 +141,18 @@ const (
 	fanoutSweepBatch    = 100
 )
 
-// StartFanoutSweeper 定期补投未完成写扩散的视频。
+// StartFanoutSweeper 定期补投未完成写扩散的视频，收到 stop 信号时退出。
 // 发布是「写库、删缓存、投消息」三步，投递失败能退回同步扇出，
 // 但进程在写库之后、投递之前崩溃时消息就发不出去，这个循环负责把这类记录补上。
-func StartFanoutSweeper() {
+func StartFanoutSweeper(stop <-chan struct{}) {
 	ticker := time.NewTicker(fanoutSweepInterval)
 	defer ticker.Stop()
-	for range ticker.C {
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
 		if _, ready := currentPublisher(); !ready {
 			continue
 		}

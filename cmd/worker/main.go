@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"feed/bootstrap"
+	"feed/repos"
 	"feed/services"
 )
 
@@ -16,15 +17,18 @@ import (
 // 手上那条处理完再退出，未确认的消息会由队列重新投递。
 func main() {
 	bootstrap.OpenDB()
+	defer repos.Close()
 	bootstrap.OpenRedis()
+	defer services.CloseRedis()
 
 	// 补投需要一条投递连接，连不上时先跳过，消费照常进行
 	if err := services.SetupFanoutPublisher(); err != nil {
 		log.Println("扇出补投暂时不可用:", err)
 	}
-	go services.StartFanoutSweeper()
+	defer services.CloseFanoutPublisher()
 
 	stop := make(chan struct{})
+	go services.StartFanoutSweeper(stop)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

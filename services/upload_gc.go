@@ -14,13 +14,20 @@ const (
 	chunkGCInterval = 10 * time.Minute
 )
 
-// StartChunkGC 清理没有走完的上传留下的分片对象。
+// StartChunkGC 清理没有走完的上传留下的分片对象，收到 stop 信号时退出。
 // 分片存在对象存储里，放弃的上传不会自己消失，要靠这里定期删。
-func StartChunkGC() {
+func StartChunkGC(stop <-chan struct{}) {
 	go func() {
+		cleanExpiredChunks(time.Now())
+		ticker := time.NewTicker(chunkGCInterval)
+		defer ticker.Stop()
 		for {
-			cleanExpiredChunks(time.Now())
-			time.Sleep(chunkGCInterval)
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				cleanExpiredChunks(time.Now())
+			}
 		}
 	}()
 }

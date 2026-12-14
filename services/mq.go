@@ -104,6 +104,21 @@ func SetupFanoutPublisher() error {
 	return nil
 }
 
+// CloseFanoutPublisher 停机时关闭投递侧通道与连接
+func CloseFanoutPublisher() {
+	mqMu.Lock()
+	ch, conn := mqChan, mqConn
+	mqChan, mqConn, mqReady = nil, nil, false
+	mqMu.Unlock()
+
+	if ch != nil {
+		_ = ch.Close()
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
 // publishFanout 投递一条扇出任务；未就绪或投递失败时返回错误，调用方退回同步扇出
 func publishFanout(authorID, videoID uint) error {
 	ch, ready := currentPublisher()

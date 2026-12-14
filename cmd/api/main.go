@@ -14,6 +14,7 @@ import (
 	"feed/bootstrap"
 	"feed/handlers"
 	"feed/models"
+	"feed/repos"
 	"feed/services"
 )
 
@@ -78,8 +79,9 @@ func main() {
 	r.StaticFile("/", "preview.html")
 
 	// 上传残留清理：过期分片对象、没有引用的本地孤儿文件
-	services.StartChunkGC()
-	services.StartOrphanGC()
+	stop := make(chan struct{})
+	services.StartChunkGC(stop)
+	services.StartOrphanGC(stop)
 
 	srv := &http.Server{
 		Addr:    bootstrap.Env("FEED_HTTP_ADDR", ":8080"),
@@ -93,16 +95,20 @@ func main() {
 	}()
 	log.Println("服务已启动:", srv.Addr)
 
-	// 收到退出信号后先停止接收新请求，再等在途请求结束
+	// 收到退出信号后先停止后台清理与新请求接入，再等在途请求结束并释放依赖连接
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 	log.Println("收到退出信号，停止接收新请求")
+	close(stop)
 
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Println("等待在途请求超时:", err)
 	}
+	services.CloseFanoutPublisher()
+	services.CloseRedis()
+	repos.Close()
 	log.Println("服务已退出")
 }

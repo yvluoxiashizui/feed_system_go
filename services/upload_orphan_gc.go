@@ -17,14 +17,21 @@ const (
 // referencedURLs 查一批地址里哪些仍被引用。抽成变量是为了单测能替换掉数据库查询。
 var referencedURLs = repos.ReferencedPlayURLs
 
-// StartOrphanGC 清理只上传、没有发布引用的文件。
+// StartOrphanGC 清理只上传、没有发布引用的文件，收到 stop 信号时退出。
 // 上传成功但发布失败时，对象存储（或本地目录）里会留下没有任何记录指向的文件，
 // 不清理就会一直占空间；这里只处理本地磁盘，对象存储需要列目录能力，另行处理。
-func StartOrphanGC() {
+func StartOrphanGC(stop <-chan struct{}) {
 	go func() {
+		cleanOrphanFiles(time.Now())
+		ticker := time.NewTicker(orphanGCInterval)
+		defer ticker.Stop()
 		for {
-			cleanOrphanFiles(time.Now())
-			time.Sleep(orphanGCInterval)
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				cleanOrphanFiles(time.Now())
+			}
 		}
 	}()
 }

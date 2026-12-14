@@ -14,3 +14,10 @@ func SetRedis(r *redis.Client) {
 func PingRedis() error {
 	return rdb.Ping(ctx).Err()
 }
+
+// CloseRedis 停机时关闭 Redis 客户端
+func CloseRedis() {
+	if rdb != nil {
+		_ = rdb.Close()
+	}
+}

@@ -35,3 +35,17 @@ func Ping() error {
 	}
 	return sqlDB.Ping()
 }
+
+// Close 停机时关闭主库与从库连接池
+func Close() {
+	if db != nil {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	}
+	if replica != nil {
+		if sqlDB, err := replica.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	}
+}
