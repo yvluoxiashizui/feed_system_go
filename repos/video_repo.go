@@ -140,10 +140,11 @@ func FindVideosByAuthorIDs(authorIDs []uint, cursor uint, limit int) ([]models.V
 	return videos, nil
 }
 
-// FindVideoByAuthorAndIdemKey 按幂等键找已经创建过的视频，重复提交时直接返回它
+// FindVideoByAuthorAndIdemKey 按幂等键找已经创建过的视频，重复提交时直接返回它。
+// 必须读主库：触发唯一键冲突时首次写入可能刚落主库、尚未复制到从库。
 func FindVideoByAuthorAndIdemKey(authorID uint, idemKey string) (*models.Video, error) {
 	var v models.Video
-	err := readDB().Where("author_id = ? AND idem_key = ?", authorID, idemKey).First(&v).Error
+	err := db.Where("author_id = ? AND idem_key = ?", authorID, idemKey).First(&v).Error
 	if err != nil {
 		return nil, err
 	}
