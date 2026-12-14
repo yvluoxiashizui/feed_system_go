@@ -222,10 +222,16 @@ func waitMerged(objectKey string, total time.Duration) (string, bool) {
 	return "", false
 }
 
+// 配额函数抽成包级变量，便于单测验证幂等重放不重复扣减配额
+var (
+	reserveQuotaFn = ReserveUploadQuota
+	releaseQuotaFn = ReleaseUploadQuota
+)
+
 // CompleteUpload 合并分片，返回可播放地址。
 // 并发控制交给一把 SETNX 锁：最后几片几乎同时到达时，只有一个请求真正合并，
-// 其余的进来发现文件已存在，直接返回同一个地址。
-func CompleteUpload(uploadID string, total int, ext string) (string, error) {
+// 其余的进来发现文件已存在，直接返回同一个地址且不重复扣减上传配额。
+func CompleteUpload(userID uint, uploadID string, total int, ext string) (string, error) {
 	if !validUploadID(uploadID) {
 		return "", errors.New("上传标识不合法")
 	}
@@ -236,7 +242,7 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 		ext = ".mp4"
 	}
 
-	// 已经合并过：对象已经在存储里，直接返回同一个地址。
+	// 已经合并过：对象已经在存储里，直接返回同一个地址，不扣配额。
 	// 查对象本身而不是查 Redis 标记，标记会过期而对象不会。
 	objectKey := objectKeyOf(uploadID, ext)
 	if exists, err := Storage().Exists(ctx, objectKey); err == nil && exists {
@@ -245,8 +251,8 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 
 	unlock, locked := tryLockTTL(uploadLockKey(uploadID), uploadLockTTL)
 	if !locked {
-		// 别的请求正在合并：等它把结果写进完成标记，直接返回同一个地址，
-		// 而不是把一个本来幂等的接口变成「稍后再试」。
+		// 别的请求正在合并：等它把最终对象写出来，直接返回同一个地址，
+		// 而不是把一个本来幂等的接口变成「稍后再试」，也不重复扣配额。
 		if url, ok := waitMerged(objectKey, mergeWaitTotal); ok {
 			return url, nil
 		}
@@ -254,12 +260,23 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 	}
 	defer unlock()
 
+	// 抢到锁后二次确认：等锁窗口里可能刚被前一个请求合并完成
+	if exists, err := Storage().Exists(ctx, objectKey); err == nil && exists {
+		return Storage().URL(objectKey), nil
+	}
+
 	indexes, err := UploadedChunks(uploadID)
 	if err != nil {
 		return "", err
 	}
 	if len(indexes) != total {
 		return "", fmt.Errorf("分片不全：已传 %d，总共 %d", len(indexes), total)
+	}
+
+	// 只有真正执行合并的那一次才预占配额，合并失败再归还
+	estimate := int64(total) * chunkSize
+	if err := reserveQuotaFn(userID, estimate); err != nil {
+		return "", err
 	}
 
 	// 顺序读分片，通过管道直接拼给存储层：不落本机临时文件，
@@ -284,6 +301,7 @@ func CompleteUpload(uploadID string, total int, ext string) (string, error) {
 
 	playURL, err := Storage().Put(ctx, objectKey, pr, -1, "video/"+ext[1:])
 	if err != nil {
+		releaseQuotaFn(userID, estimate)
 		return "", err
 	}
 

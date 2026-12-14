@@ -26,10 +26,13 @@ func quotaKey(userID uint) string {
 	return "upload:quota:" + strconv.FormatUint(uint64(userID), 10)
 }
 
+// ErrUploadQuotaExceeded 用户累计上传配额不足时返回，用于接口层映射 403
+var ErrUploadQuotaExceeded = errors.New("已超过上传配额")
+
 // ReserveUploadQuota 预占上传额度。返回错误说明超过配额，调用方应拒绝这次上传。
 // 用 Lua 把「加」与「比较」合成一步，避免并发下两个请求同时通过检查。
 func ReserveUploadQuota(userID uint, size int64) error {
-	if size <= 0 {
+	if size <= 0 || rdb == nil {
 		return nil
 	}
 	ok, err := reserveQuotaScript.Run(ctx, rdb, []string{quotaKey(userID)}, size, uploadQuotaBytes).Int()
@@ -38,7 +41,7 @@ func ReserveUploadQuota(userID uint, size int64) error {
 		return nil
 	}
 	if ok == 0 {
-		return fmt.Errorf("已超过上传配额 %s", humanSize(uploadQuotaBytes))
+		return fmt.Errorf("%w %s", ErrUploadQuotaExceeded, humanSize(uploadQuotaBytes))
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"path"
 	"strconv"
 	"strings"
@@ -287,15 +288,12 @@ func CompleteUpload(c *gin.Context) {
 	if !allowedVideoExt[strings.ToLower(input.Ext)] {
 		input.Ext = ".mp4"
 	}
-	estimate := int64(input.Total) * chunkSizeBytes
-	if err := services.ReserveUploadQuota(uint(uid), estimate); err != nil {
-		c.JSON(403, gin.H{"error": err.Error()})
-		return
-	}
-
-	url, err := services.CompleteUpload(input.UploadID, input.Total, strings.ToLower(input.Ext))
+	url, err := services.CompleteUpload(uint(uid), input.UploadID, input.Total, strings.ToLower(input.Ext))
 	if err != nil {
-		services.ReleaseUploadQuota(uint(uid), estimate)
+		if errors.Is(err, services.ErrUploadQuotaExceeded) {
+			c.JSON(403, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
