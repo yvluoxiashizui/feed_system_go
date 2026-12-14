@@ -64,11 +64,7 @@ func main() {
 	r.POST("/comment/publish", handlers.Auth, handlers.PublishComment)
 	r.GET("/comment/list", handlers.ListComments)
 
-	// 上传残留清理：过期分片目录、没有引用的孤儿文件
-	services.StartChunkGC()
-	services.StartOrphanGC()
-
-	// 存储层：配了对象存储就走对象存储，否则落本地磁盘
+	// 存储层：先初始化存储实现，再启动依赖它的清理任务与静态文件挂载
 	if err := services.InitStorage(); err != nil {
 		log.Println("对象存储初始化失败，退回本地磁盘:", err)
 	}
@@ -80,6 +76,10 @@ func main() {
 	}
 	r.Static("/media", uploadDir)
 	r.StaticFile("/", "preview.html")
+
+	// 上传残留清理：过期分片对象、没有引用的本地孤儿文件
+	services.StartChunkGC()
+	services.StartOrphanGC()
 
 	srv := &http.Server{
 		Addr:    bootstrap.Env("FEED_HTTP_ADDR", ":8080"),

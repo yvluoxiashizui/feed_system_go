@@ -31,6 +31,9 @@ func StartOrphanGC() {
 
 // cleanOrphanFiles 扫一遍上传目录顶层文件，删掉过期且没有引用的。
 func cleanOrphanFiles(now time.Time) {
+	if _, ok := Storage().(diskStore); !ok {
+		return
+	}
 	dir := UploadDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
