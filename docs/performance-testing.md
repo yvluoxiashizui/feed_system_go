@@ -4,8 +4,8 @@
 
 ## 被测对象
 
-- `GET /videos?limit=10&cursor=0`：Feed 首页，读 Redis 缓存
-- `GET /video/detail?id=1`：视频详情，直接查 MySQL
+- `GET /videos?limit=10&cursor=0`：Feed 首页，读 Redis 热点窗口与对象缓存
+- `GET /video/detail?id=1`：视频详情，默认走 Redis 视频对象缓存，`FEED_CACHE_DISABLED=1` 时直查 MySQL
 - `POST /comment/publish`：发表评论，写 MySQL
 
 ## 环境
@@ -31,7 +31,7 @@
 
 ```bash
 # 启动服务
-FEED_HTTP_ADDR=:8080 go run .
+FEED_HTTP_ADDR=:8080 go run ./cmd/api
 
 # 压测
 k6 run loadtest.js
@@ -72,12 +72,12 @@ FEED_ACCESS_LOG=0       # 关闭每请求访问日志
 ## 口径与局限
 
 - 服务、MySQL、Redis 同机运行，互相争抢 CPU 与内存，数字不代表生产性能
-- 单进程单实例，没有负载均衡和连接池调优
+- 单进程单实例，没有负载均衡，也未做 MySQL/Redis 服务端内核级参数调优
 - 同一配置连续两轮之间波动约 10%，引用时应取整到百位，不要使用四位有效数字
 - 固定迭代数，结果对总耗时敏感；对比两组时应保证迭代数和并发数一致
 - 客户端与服务端在同一台机器，没有真实网络的延迟与丢包
 - WSL2 网络栈有额外开销，与裸机 Linux 会有差异
-- Feed 请求固定 `cursor=0`，命中同一条缓存；用 `RANDOM_CURSOR=1` 可模拟深翻页，此时缓存 key 分散、命中率下降
+- Feed 请求固定 `cursor=0`，命中 500 条热点窗口缓存；用 `RANDOM_CURSOR=1` 可模拟深翻页，此时游标落在窗口外会直接回源查 MySQL
 
 ## 清理测试数据
 
