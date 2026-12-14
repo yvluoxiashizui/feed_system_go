@@ -81,3 +81,20 @@ func TestWindowSlice(t *testing.T) {
 		})
 	}
 }
+
+func TestParseCachedVideo(t *testing.T) {
+	v, isNull, ok := parseCachedVideo(`{"id":42,"title":"hello"}`)
+	if !ok || isNull || v.ID != 42 || v.Title != "hello" {
+		t.Fatalf("正常对象解析失败: v=%+v isNull=%v ok=%v", v, isNull, ok)
+	}
+
+	_, isNull, ok = parseCachedVideo(videoNullMarker)
+	if !ok || !isNull {
+		t.Fatalf("空值哨兵应识别为命中空值: isNull=%v ok=%v", isNull, ok)
+	}
+
+	_, isNull, ok = parseCachedVideo("{broken json")
+	if ok || isNull {
+		t.Fatalf("损坏 JSON 应按未命中处理: isNull=%v ok=%v", isNull, ok)
+	}
+}

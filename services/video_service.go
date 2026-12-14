@@ -84,8 +84,9 @@ func PublishVideo(userID uint, title, playURL, idemKey string) (*models.Video, e
 		return nil, err
 	}
 
-	// 窗口只缓存一页 id 列表，发布后直接删掉这个 key，新视频立即可见
-	rdb.Del(ctx, feedWindowKey)
+	// 窗口只缓存一页 id 列表，发布后直接删掉这个 key，新视频立即可见；
+	// 同时清掉该 id 可能被提前穿透写入的空值占位
+	rdb.Del(ctx, feedWindowKey, videoCacheKey(v.ID))
 	markRecentWrite(userID)
 
 	// 写扩散移出主请求：投递给消费者异步执行；MQ 不可用时退回同步扇出，
@@ -109,6 +110,8 @@ const (
 	emptyFeedCacheTTL = 10 * time.Second
 	videoCachePrefix  = "video:"
 	videoObjectTTL    = 30 * time.Second
+	videoNullMarker   = "null"
+	videoNullTTL      = 10 * time.Second
 )
 
 // cacheTTLWithJitter 给基础过期时间加随机抖动，避免同一批 key 同时失效
@@ -129,7 +132,10 @@ func ListFeed(userID, cursor uint, limit int) (feedPage, error) {
 	)
 	if cacheEnabled() {
 		if ids, e := recentFeedIDs(); e == nil {
-			if p, ok := feedPageFromWindow(ids, cursor, limit); ok {
+			if len(ids) == 0 {
+				// 命中 10s 空窗口缓存，库里暂无视频，直接返回空页避免回源穿透
+				page = feedPage{Videos: []models.Video{}}
+			} else if p, ok := feedPageFromWindow(ids, cursor, limit); ok {
 				page = p
 			}
 		}
@@ -313,7 +319,18 @@ func videoCacheKey(id uint) string {
 	return videoCachePrefix + strconv.Itoa(int(id))
 }
 
-// loadVideosByIDs 按 id 列表取视频：先走对象缓存，未命中的批量查库并回填。
+// parseCachedVideo 解析单条视频对象缓存：区分正常对象、空值哨兵与损坏数据
+func parseCachedVideo(raw string) (video models.Video, isNull bool, ok bool) {
+	if raw == videoNullMarker {
+		return models.Video{}, true, true
+	}
+	if err := json.Unmarshal([]byte(raw), &video); err != nil {
+		return models.Video{}, false, false
+	}
+	return video, false, true
+}
+
+// loadVideosByIDs 按 id 列表取视频：先走对象缓存，未命中的批量查库并回填（不存在的写短 TTL 空值挡穿透）。
 // 返回顺序和传入 ids 一致，查不到的直接跳过。
 func loadVideosByIDs(ids []uint) ([]models.Video, error) {
 	if len(ids) == 0 {
@@ -341,9 +358,12 @@ func loadVideosByIDs(ids []uint) ([]models.Video, error) {
 			missIDs = append(missIDs, ids[i])
 			continue
 		}
-		var video models.Video
-		if err := json.Unmarshal([]byte(s), &video); err != nil {
+		video, isNull, parsed := parseCachedVideo(s)
+		if !parsed {
 			missIDs = append(missIDs, ids[i])
+			continue
+		}
+		if isNull {
 			continue
 		}
 		found[video.ID] = video
@@ -359,6 +379,13 @@ func loadVideosByIDs(ids []uint) ([]models.Video, error) {
 			found[v.ID] = v
 			if data, err := json.Marshal(v); err == nil {
 				rdb.Set(ctx, videoCacheKey(v.ID), data, ttl)
+			}
+		}
+		// 库里查不到的 id 写入短 TTL 空值哨兵，防止反复查不存在的 id 穿透打库
+		nullTTL := cacheTTLWithJitter(videoNullTTL)
+		for _, id := range missIDs {
+			if _, exists := found[id]; !exists {
+				rdb.Set(ctx, videoCacheKey(id), videoNullMarker, nullTTL)
 			}
 		}
 	}
