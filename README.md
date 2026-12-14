@@ -78,7 +78,7 @@ go run ./cmd/api
 go run ./cmd/worker
 
 # 4. Demo page at http://localhost:8080/
-#    Register, log in, upload and publish, like videos, switch between the four lists, page latest/following with cursors
+#    Register, log in, upload and publish, like videos, switch and page across the four lists
 ```
 
 ## Environment Variables
@@ -223,7 +223,7 @@ feed/
 │   └── performance-testing.md  # k6 load-test methodology, results, and caveats
 ├── loadtest.js                 # k6 mixed-workload load test script
 ├── mysql-setup-feed.sql        # Local MySQL database and user initialization script
-├── preview.html                # Demo page: login, upload and publish, likes, four lists, latest/following cursor paging
+├── preview.html                # Demo page: login, upload and publish, likes, four lists with paging
 ├── uploads/                    # Local uploaded videos and chunks (gitignored), served under /media
 ├── Dockerfile                  # Multi-stage build producing the api and worker binaries
 └── docker-compose.yml          # Five default services plus an optional MinIO profile
@@ -231,9 +231,8 @@ feed/
 
 ## Roadmap
 
-- [x] Cache breakdown and avalanche protection (singleflight, distributed lock, TTL jitter)
+- [x] Cache penetration, breakdown, and avalanche protection (null caching, singleflight, distributed lock, TTL jitter)
 - [x] Asynchronous fan-out over RabbitMQ
 - [x] Retry queue, dead-letter queue, and sweep for pending fan-out
 - [x] Graceful shutdown for the API and worker processes
-- [ ] Cache penetration protection for non-existent video IDs (null caching or Bloom filter)
 - [ ] Monitoring dashboards, replica lag monitoring, and a replay tool for dead-letter messages

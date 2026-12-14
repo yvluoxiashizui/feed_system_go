@@ -78,7 +78,7 @@ go run ./cmd/api
 go run ./cmd/worker
 
 # 4. 演示页（浏览器打开 http://localhost:8080/）
-#    可注册登录、上传并发布视频、点赞、切换最新/关注/热榜/点赞榜四个列表、最新与关注流游标翻页
+#    可注册登录、上传并发布视频、点赞、切换最新/关注/热榜/点赞榜四个列表并翻页
 ```
 
 ## 环境变量
@@ -216,7 +216,7 @@ feed/
 │   └── performance-testing.md  # k6 压测口径、结果与局限说明
 ├── loadtest.js                 # k6 混合场景压测脚本
 ├── mysql-setup-feed.sql        # 本地建库与建用户初始化脚本
-├── preview.html                # 演示页：登录、上传发布、点赞、四种列表与最新/关注流游标翻页
+├── preview.html                # 演示页：登录、上传发布、点赞、四种列表与翻页
 ├── uploads/                    # 本地上传的视频文件与分片（已 gitignore），由 /media 路径提供访问
 ├── Dockerfile                  # 多阶段构建，产出 api 与 worker 两个二进制
 └── docker-compose.yml          # 五个默认服务一键启动 + 可选 MinIO profile
@@ -224,9 +224,8 @@ feed/
 
 ## 待办
 
-- [x] 缓存击穿与雪崩防护（singleflight + 分布式锁 + TTL 抖动）
+- [x] 缓存穿透、击穿与雪崩防护（空值缓存 + singleflight + 分布式锁 + TTL 抖动）
 - [x] RabbitMQ 异步（写扩散）
 - [x] 扇出失败重试队列、死信队列与待扇出补扫
 - [x] API 与 Worker 两个进程的优雅停机
-- [ ] 缓存穿透防护（不存在视频 ID 的空值缓存或布隆过滤器）
 - [ ] 监控看板、从库复制延迟监控与死信消息重放工具
