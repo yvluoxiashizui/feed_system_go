@@ -22,14 +22,14 @@ A short-video feed system built with Go, Gin, Redis, and MySQL. The core loop fo
 |--------|------------|
 | User | Register, login, JWT issuing and verification, lookup by ID |
 | Video | Publish videos, feed listing (cursor pagination with a hot window cache), video detail |
-| Upload | Single-file upload; chunked upload with resume and idempotent merge; pluggable local disk or S3-compatible object storage |
+| Upload | Single-file upload (≤100MB); chunked upload (≤1GB) with resume, SHA-256 chunk digest verification, and idempotent merge; 2GB per-user quota; pluggable local disk or S3-compatible object storage |
 | Like | Like and unlike (deduplicated by a composite unique index), record and counter updated in one transaction, liked status, list of liked videos, heat accumulation |
 | Comment | Post comments (counted toward heat), comment listing |
 | Follow | Follow, unfollow, follow status, following feed (push-pull hybrid: regular authors push to follower timelines, large accounts are aggregated at read time) |
 | Hot ranking | Likes and comments aggregated into minute buckets over the last hour, snapshot cached for 30 seconds, offset/limit pagination |
 | Likes ranking | Ordered by like count with a composite cursor, backed by a `(likes_count, id)` index |
-| Middleware | Request logging, JWT auth, token-bucket rate limiting (Redis + Lua, applied to register, login, and publish) |
-| Reliability | Retry queue and dead-letter queue for failed fan-out, background sweep for pending fan-out records, graceful shutdown for both processes |
+| Middleware | Request logging, JWT auth (required and optional), token-bucket rate limiting (Redis + Lua, applied to register, login, publish, and upload endpoints) |
+| Reliability | Retry queue and dead-letter queue for failed fan-out, background sweep for pending fan-out records, graceful shutdown (in-flight requests, background loops, and connections) for both processes |
 
 ## Tech Stack
 
@@ -56,15 +56,18 @@ A sixth service (MinIO) sits behind an optional profile. Start it together with 
 
 ```bash
 docker compose --profile minio up -d --build
-# then set FEED_S3_ENDPOINT=http://127.0.0.1:9000 and the related FEED_S3_* variables
+# To route the api container to MinIO, inject into the api service environment:
+#   FEED_S3_ENDPOINT=http://minio:9000
+#   FEED_S3_ACCESS_KEY=feed
+#   FEED_S3_SECRET_KEY=feed123456
+#   FEED_S3_PUBLIC_URL=http://127.0.0.1:9000
 ```
 
 ## Local Development
 
 ```bash
-# 1. Create the database (connection settings live in bootstrap, with local defaults)
-mysql -u root -e "CREATE DATABASE feed CHARACTER SET utf8mb4;"
-mysql -u root < mysql-setup-feed.sql   # creates database and user, safe to re-run
+# 1. Create database and user (safe to re-run; defaults live in bootstrap)
+mysql -u root < mysql-setup-feed.sql
 
 # 2. Start Redis and RabbitMQ
 service redis-server start
@@ -75,7 +78,7 @@ go run ./cmd/api
 go run ./cmd/worker
 
 # 4. Demo page at http://localhost:8080/
-#    Register, log in, upload and publish, like videos, switch between the four lists, page with cursors
+#    Register, log in, upload and publish, like videos, switch between the four lists, page latest/following with cursors
 ```
 
 ## Environment Variables
@@ -84,9 +87,10 @@ go run ./cmd/worker
 |----------|---------|-------------|
 | `FEED_HTTP_ADDR` | `:8080` | Listen address |
 | `FEED_DB_USER` / `FEED_DB_PASSWORD` / `FEED_DB_ADDR` / `FEED_DB_NAME` | local defaults | MySQL connection |
-| `FEED_DB_READ_ADDR` | empty | Replica address; when set, read queries go to the replica, otherwise everything stays on the primary |
+| `FEED_DB_READ_ADDR` | empty | Replica address; when set, read queries route to the replica (detail reads route to primary within 2s after a user's write), otherwise everything stays on the primary |
 | `FEED_REDIS_ADDR` | `localhost:6379` | Redis address |
 | `FEED_JWT_SECRET` | dev-only built-in key | JWT signing secret; must be injected in production |
+| `FEED_OBJECT_KEY_SECRET` | dev-only built-in key | HMAC secret used to derive merged upload object keys; must be injected in production |
 | `FEED_MQ_ADDR` | `amqp://guest:guest@127.0.0.1:5672/` | RabbitMQ address |
 | `FEED_MQ_DISABLED` | unset | Set to `1` to fall back to synchronous fan-out |
 | `FEED_FANOUT_THRESHOLD` | `1000` | Authors above this follower count are aggregated at read time |
@@ -113,20 +117,20 @@ go run ./cmd/worker
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| POST | `/video/upload` | JWT | Single-file upload (≤100MB, mp4/webm/mov), returns a `/media/...` path usable as `play_url` |
-| POST | `/video/upload/chunk` | JWT | Upload one chunk (≤5MB) with `upload_id` (file digest), `index`, and `total` |
+| POST | `/video/upload` | JWT | Single-file upload (≤100MB, mp4/webm/mov, file header checked), returns `/media/...` on local disk or full public URL on S3 |
+| POST | `/video/upload/chunk` | JWT | Upload one chunk (client slices 5MB, server cap 6MB, total ≤1GB) with `upload_id`, `index`, `total`, `file`, and optional `digest` (SHA-256) |
 | GET | `/video/upload/status?upload_id=` | JWT | List received chunk indexes, used for resume |
-| POST | `/video/upload/complete` | JWT | Merge chunks; idempotent; returns 400 when chunks are missing |
+| POST | `/video/upload/complete` | JWT | Stream-merge chunks; idempotent by merged object existence; returns 400 when chunks are missing |
 | POST | `/video/publish` | JWT | Publish a video (title ≤100 chars, play URL ≤500 bytes); supports `Idempotency-Key` |
 | GET | `/videos?limit=&cursor=` | Optional | Feed listing (cursor pagination over a 500-id Redis window, returns `next_cursor`; includes `is_liked` when a JWT is present) |
-| GET | `/video/detail?id=` | Optional | Video detail (includes `is_liked` when a JWT is present) |
+| GET | `/video/detail?id=` | Optional | Video detail (backed by video object cache; includes `is_liked` when a JWT is present) |
 
 ### Like
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | POST | `/video/like` | JWT | Like (400 on duplicate); record and counter share one transaction; heat updated synchronously |
-| POST | `/video/unlike` | JWT | Unlike (400 when not liked); counter never drops below zero; heat removed at zero |
+| POST | `/video/unlike` | JWT | Unlike (400 when not liked); counter never drops below zero; decrements current minute bucket heat (hot ranking filters to positive scores) |
 | GET | `/video/isLiked?video_id=` | JWT | Whether the current user liked the video |
 | GET | `/video/liked?limit=&cursor=` | JWT | Videos liked by the current user (cursor is the like record ID) |
 
@@ -185,38 +189,51 @@ k6 run loadtest.js
 ```
 feed/
 ├── cmd/
-│   ├── api/main.go      # API process: dependencies, migrations, routes, fan-out publishing
-│   └── worker/main.go   # Worker process: consumes fan-out messages, reconnects on failure
-├── bootstrap/           # Shared initialization: database pool, Redis client
-├── models/              # Entities mapped to tables
-│   ├── user.go / video.go / like.go / follow.go / comment.go
-├── repos/               # Data access layer: all MySQL operations
-│   ├── db.go / user_repo.go / video_repo.go / like_repo.go / follow_repo.go / comment_repo.go
-├── services/            # Business layer: orchestration, Redis caching, fan-out
+│   ├── api/main.go             # API process: dependencies, migrations, routes, fan-out publishing, GC loops
+│   └── worker/main.go          # Worker process: consumes fan-out messages, sweeps pending records, reconnects on failure
+├── bootstrap/                  # Shared initialization: primary/replica DB pools, Redis client
+├── models/                     # Entities mapped to tables
+│   └── user.go / video.go / like.go / follow.go / comment.go
+├── repos/                      # Data access layer: all MySQL operations (primary/replica routing)
+│   └── db.go / user_repo.go / video_repo.go / like_repo.go / follow_repo.go / comment_repo.go / upload_repo.go
+├── services/                   # Business layer: orchestration, Redis caching, fan-out, storage, unit tests
 │   ├── redis.go / user_service.go / video_service.go / follow_service.go / comment_service.go
-│   ├── ratelimit.go     # Token-bucket rate limiting with an atomic Lua script
-│   ├── hot_rank.go      # Sliding-window hot ranking: minute buckets, snapshot, pagination
-│   ├── timeline.go      # Follow timelines: write fan-out, backfill, unfollow cleanup
-│   ├── upload.go        # Chunked upload: resume and idempotent merge
-│   ├── storage.go       # Storage abstraction: local disk or S3-compatible object storage
-│   ├── lock.go          # Distributed lock for cache rebuild (SET NX PX plus Lua release)
-│   ├── jwt.go           # JWT secret loading
-│   ├── rank_service.go  # Likes ranking with composite cursor
-│   └── mq.go            # Fan-out publishing, consumption, retry and dead-letter
-├── handlers/            # HTTP layer: parse, call services, return JSON, middleware
-│   ├── user.go / video.go / follow.go / comment.go
-│   ├── auth.go          # JWT middleware
-│   └── logger.go        # Access logging
-├── preview.html         # Demo page: login, upload and publish, likes, four lists, cursor paging
-├── uploads/             # Uploaded videos and chunks (gitignored), served under /media
-├── Dockerfile           # Multi-stage build producing the api and worker binaries
-└── docker-compose.yml   # Five services in one command
+│   ├── ratelimit.go            # Token-bucket rate limiting with an atomic Lua script (Redis Hash)
+│   ├── hot_rank.go             # Sliding-window hot ranking: minute buckets, snapshot, pagination
+│   ├── timeline.go             # Follow timelines: write fan-out, backfill, unfollow cleanup, pending sweeper
+│   ├── read_routing.go         # Short-lived primary-read marker after user writes
+│   ├── upload.go               # Chunked upload: resume, digest verification, HMAC key derivation, stream merge
+│   ├── upload_quota.go         # Per-user cumulative upload quota (Redis + Lua)
+│   ├── upload_gc.go            # Expired chunk object cleanup
+│   ├── upload_orphan_gc.go     # Local unreferenced upload file cleanup
+│   ├── storage.go              # Storage abstraction: local disk or S3-compatible object storage
+│   ├── lock.go                 # Distributed lock for cache rebuild and upload merge (SET NX PX + Lua release)
+│   ├── jwt.go                  # JWT secret loading
+│   ├── rank_service.go         # Likes ranking with composite cursor
+│   ├── mq.go                   # Fan-out publishing, consumption, retry, and dead-letter
+│   └── *_test.go               # Unit tests (window slice, merge, cursor, retry plan, fake S3, GC)
+├── handlers/                   # HTTP layer: parse, call services, return JSON, middleware
+│   ├── user.go / video.go / follow.go / comment.go / helper.go
+│   ├── auth.go                 # Required and optional JWT middleware
+│   ├── ratelimit.go            # Rate-limiting middleware and per-endpoint quotas
+│   ├── health.go               # /healthz check (MySQL + Redis status)
+│   ├── logger.go               # Access logging
+│   └── limit_test.go           # Pagination limit clamping tests
+├── docs/
+│   └── performance-testing.md  # k6 load-test methodology, results, and caveats
+├── loadtest.js                 # k6 mixed-workload load test script
+├── mysql-setup-feed.sql        # Local MySQL database and user initialization script
+├── preview.html                # Demo page: login, upload and publish, likes, four lists, latest/following cursor paging
+├── uploads/                    # Local uploaded videos and chunks (gitignored), served under /media
+├── Dockerfile                  # Multi-stage build producing the api and worker binaries
+└── docker-compose.yml          # Five default services plus an optional MinIO profile
 ```
 
 ## Roadmap
 
-- [x] Cache penetration, breakdown, and avalanche protection
+- [x] Cache breakdown and avalanche protection (singleflight, distributed lock, TTL jitter)
 - [x] Asynchronous fan-out over RabbitMQ
 - [x] Retry queue, dead-letter queue, and sweep for pending fan-out
 - [x] Graceful shutdown for the API and worker processes
-- [ ] Monitoring dashboards and a replay tool for dead-letter messages
+- [ ] Cache penetration protection for non-existent video IDs (null caching or Bloom filter)
+- [ ] Monitoring dashboards, replica lag monitoring, and a replay tool for dead-letter messages
