@@ -42,10 +42,11 @@ func ListVideosByCursor(cursor uint, limit int) ([]models.Video, error) {
 	return videos, nil
 }
 
-// ListRecentVideoIDs 取最近 N 条视频的 id，按 id 降序
+// ListRecentVideoIDs 取最近 N 条视频的 id，按 id 降序。
+// 必须读主库：发布删窗口缓存后立刻触发回源重建，读从库可能因复制延迟把旧窗口写回缓存 30 秒。
 func ListRecentVideoIDs(limit int) ([]uint, error) {
 	ids := make([]uint, 0, limit)
-	if err := readDB().Model(&models.Video{}).
+	if err := db.Model(&models.Video{}).
 		Order("id DESC").
 		Limit(limit).
 		Pluck("id", &ids).Error; err != nil {
